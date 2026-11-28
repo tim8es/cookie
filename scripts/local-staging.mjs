@@ -243,17 +243,40 @@ async function pressButton(cdp, label) {
 }
 
 async function logoutVerified(cdp) {
-  const ownerMenu = "[...document.querySelectorAll('.workspace-account .rhythm-popover-trigger')].find(b=>b.getClientRects().length)";
-  if (await evaluate(cdp, "Boolean(document.querySelector('.real-owner-nav'))")) {
-    if (!await evaluate(cdp, "Boolean(" + ownerMenu + ")")) {
-      await evaluate(cdp, "document.querySelector('.real-owner-nav .mobile-nav button[aria-controls=mobile-more-panel]')?.click()");
+  // A responsive viewport change can leave a laid-out button outside the
+  // visual viewport. Native popovers intentionally close at such anchors.
+  // Settle layout, bring the actual trigger into view, and wait for the
+  // native top layer instead of treating getClientRects() as visibility.
+  const ownerMenu = "[...document.querySelectorAll('.workspace-account button.rhythm-popover-trigger')].find(b=>b.getClientRects().length)";
+  const settleLayout = "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))";
+  let stage = "responsive account layout";
+  try {
+    await evaluate(cdp, settleLayout);
+    if (await evaluate(cdp, "Boolean(document.querySelector('.real-owner-nav'))")) {
+      stage = "mobile more or desktop account trigger";
+      await requireDom(cdp, stage, "Boolean(" + ownerMenu + ") || [...document.querySelectorAll('.real-owner-nav .mobile-nav button[aria-controls=mobile-more-panel]')].some(b=>b.getClientRects().length)");
+      if (!await evaluate(cdp, "Boolean(" + ownerMenu + ")")) {
+        await evaluate(cdp, "(()=>{const b=document.querySelector('.real-owner-nav .mobile-nav button[aria-controls=mobile-more-panel]');if(b?.getAttribute('aria-expanded')==='false')b.click();})()");
+      }
+      await requireDom(cdp, "workspace account menu", "Boolean(" + ownerMenu + ")");
+      stage = "account anchor in visual viewport";
+      await evaluate(cdp, "(" + ownerMenu + ").scrollIntoView({block:'nearest',inline:'nearest'})");
+      await evaluate(cdp, settleLayout);
+      await requireDom(cdp, stage, "(()=>{const b=" + ownerMenu + ";if(!b)return false;const r=b.getBoundingClientRect(),v=window.visualViewport;const x=v?.offsetLeft??0,y=v?.offsetTop??0;return r.bottom>y&&r.top<y+(v?.height??innerHeight)&&r.right>x&&r.left<x+(v?.width??innerWidth);})()");
+      stage = "native account popover open";
+      await evaluate(cdp, "(()=>{const b=" + ownerMenu + ";const p=document.getElementById(b.getAttribute('aria-controls'));if(!p?.matches(':popover-open'))b.click();})()");
+      await requireDom(cdp, stage, "(()=>{const b=" + ownerMenu + ";return !!b&&document.getElementById(b.getAttribute('aria-controls'))?.matches(':popover-open');})()");
     }
-    await requireDom(cdp, "workspace account menu", "Boolean(" + ownerMenu + ")");
-    await evaluate(cdp, "(" + ownerMenu + ").click()");
+    stage = "visible logout command";
+    await pressButton(cdp, "Выйти");
+    stage = "server-confirmed logout";
+    await requireDom(cdp, stage,
+      "document.body.innerText.includes('Вы вышли') && !document.querySelector('.real-owner-nav') && !document.querySelector('[aria-label=\"Мои записи\"]') && !document.querySelector('[aria-label=\"Клиентская витрина staging\"]')");
+  } catch (error) {
+    // Only fixed stage names, never page text, tokens or raw exceptions.
+    console.error("Local staging logout checkpoint failed: " + stage);
+    throw error;
   }
-  await pressButton(cdp, "Выйти");
-  await requireDom(cdp, "server-confirmed logout",
-    "document.body.innerText.includes('Вы вышли') && !document.querySelector('.real-owner-nav')");
 }
 
 // Check the seeded offer via the real customer surface and persist a real booking.
@@ -337,7 +360,11 @@ async function verifyDemoBookingLifecycle(cdp, origin, state, databaseUrl, tenan
   await signIn(cdp, origin, state, "owner");
   await verifyDemoCalendar(cdp, example, "Подтверждена");
   localStagingPhase = "logout owner before client cancellation";
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 375, height: 812, deviceScaleFactor: 1, mobile: true,
+  });
   await logoutVerified(cdp);
+  await cdp.send("Emulation.clearDeviceMetricsOverride");
   localStagingPhase = "authenticate client to cancel booking";
   await signIn(cdp, origin, state, "client");
   const history = "document.querySelector('[aria-label=\\\"Мои записи\\\"]')";
@@ -364,7 +391,12 @@ async function verifyDemoBookingLifecycle(cdp, origin, state, databaseUrl, tenan
   localStagingPhase = "authenticate owner to verify cancelled calendar";
   await signIn(cdp, origin, state, "owner");
   await verifyDemoCalendar(cdp, example, "Отменена клиентом");
+  localStagingPhase = "logout owner after cancelled calendar at tablet width";
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 768, height: 1024, deviceScaleFactor: 1, mobile: false,
+  });
   await logoutVerified(cdp);
+  await cdp.send("Emulation.clearDeviceMetricsOverride");
   console.log("PASS seeded demo lifecycle: client booking, owner calendar, client cancellation, owner calendar, PostgreSQL, role logout and fresh login");
 }
 
