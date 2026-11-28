@@ -243,17 +243,38 @@ async function pressButton(cdp, label) {
 }
 
 async function logoutVerified(cdp) {
-  const ownerMenu = "[...document.querySelectorAll('.workspace-account .rhythm-popover-trigger')].find(b=>b.getClientRects().length)";
+  const phase = localStagingPhase;
   if (await evaluate(cdp, "Boolean(document.querySelector('.real-owner-nav'))")) {
-    if (!await evaluate(cdp, "Boolean(" + ownerMenu + ")")) {
-      await evaluate(cdp, "document.querySelector('.real-owner-nav .mobile-nav button[aria-controls=mobile-more-panel]')?.click()");
+    // The demo calendar changes device metrics several times. Use a known
+    // desktop viewport for the subsequent real account-menu interaction.
+    localStagingPhase = phase + ": desktop viewport";
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1280, height: 800, deviceScaleFactor: 1, mobile: false,
+    });
+    await requireDom(cdp, "desktop owner layout", "window.innerWidth===1280 && document.querySelector('.real-owner-nav')");
+    const trigger = "document.querySelector('.sidebar-bottom .workspace-account button.rhythm-popover-trigger')";
+    localStagingPhase = phase + ": actionable account trigger";
+    await requireDom(cdp, "desktop account trigger", trigger + "?.getClientRects().length");
+    await evaluate(cdp, trigger + ".scrollIntoView({block:'nearest',inline:'nearest'})");
+    const target = await poll("visible account trigger", () => evaluate(cdp,
+      "(()=>{const b=" + trigger + ";if(!b||b.disabled)return null;const r=b.getBoundingClientRect();const x=r.x+r.width/2,y=r.y+r.height/2;return b.contains(document.elementFromPoint(x,y))?{x,y}:null;})()"));
+    localStagingPhase = phase + ": open account menu";
+    if (!await evaluate(cdp, trigger + "?.getAttribute('aria-expanded')==='true'")) {
+      await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...target });
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...target });
     }
-    await requireDom(cdp, "workspace account menu", "Boolean(" + ownerMenu + ")");
-    await evaluate(cdp, "(" + ownerMenu + ").click()");
+    const logout = "[...document.querySelectorAll('.sidebar-bottom .workspace-account [popover]:popover-open button')].find(b=>b.textContent.trim()==='Выйти'&&!b.disabled&&b.getClientRects().length)";
+    localStagingPhase = phase + ": choose logout";
+    await requireDom(cdp, "opened account logout option", "Boolean(" + logout + ")");
+    await evaluate(cdp, "(" + logout + ").click()");
+  } else {
+    localStagingPhase = phase + ": choose client logout";
+    await pressButton(cdp, "Выйти");
   }
-  await pressButton(cdp, "Выйти");
+  localStagingPhase = phase + ": server confirmation";
   await requireDom(cdp, "server-confirmed logout",
     "document.body.innerText.includes('Вы вышли') && !document.querySelector('.real-owner-nav')");
+  localStagingPhase = phase;
 }
 
 // Check the seeded offer via the real customer surface and persist a real booking.
