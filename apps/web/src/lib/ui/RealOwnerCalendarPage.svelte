@@ -34,6 +34,7 @@
   let lockedBookingId = "";
   let pendingVisit: OwnerCalendarVisitTarget | undefined;
   let visitNotice = "";
+  let showShifts = false;
 
   function tryLock(id: string): boolean {
     if (!mounted || loading || expired || (lockedBookingId && lockedBookingId !== id)) return false;
@@ -102,6 +103,7 @@
     if (lockedBookingId) return;
     if (fromNavigation) { pendingVisit = undefined; visitNotice = ""; }
     const current = ++requestNumber;
+    showShifts = false;
     data = null;
     loading = true;
     error = "";
@@ -270,6 +272,20 @@
           </section>
         {/each}
       </div>
+    {/if}
+    {#if data.rangeStartAt && data.rangeEndAt}
+      <ActionButton onclick={() => { showShifts = !showShifts; }} disabled={expired}>
+        {showShifts ? "Скрыть рабочие смены" : "Показать рабочие смены"}
+      </ActionButton>
+      {#if showShifts}
+        {#await import("./OwnerCalendarShifts.svelte")}
+          <OwnerReadPlaceholder label="Загружаем раздел смен…" />
+        {:then module}
+          <svelte:component this={module.default} {session} {reads} {data} />
+        {:catch}
+          <p role="alert">Не удалось открыть раздел смен. Сверните и откройте его повторно.</p>
+        {/await}
+      {/if}
     {/if}
     <p class="owner-form-note">Стоимость сохранена при бронировании. Названия услуг и мастеров — из текущего справочника.</p>
   {/if}
