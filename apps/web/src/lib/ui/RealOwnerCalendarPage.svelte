@@ -7,6 +7,7 @@
   import OwnerReadPlaceholder from "./OwnerReadPlaceholder.svelte";
   import OwnerBookingDetail from "./OwnerBookingDetail.svelte";
   import OwnerCalendarTimeline from "./OwnerCalendarTimeline.svelte";
+  import type { PublishedShift } from "../staging-shift-publication-api";
   import { Button } from "../components/ui/button/index.js";
   import { Input } from "../components/ui/input/index.js";
   import type { VerifiedOwnerSession } from "../owner-auth";
@@ -35,6 +36,24 @@
   let pendingVisit: OwnerCalendarVisitTarget | undefined;
   let visitNotice = "";
   let showShifts = false;
+  let publishedShifts: PublishedShift[] = [];
+  let shiftStaffNames: ReadonlyMap<string, string> = new Map();
+
+  function receiveShifts(calendar: OwnerCalendar, shifts: PublishedShift[], names: ReadonlyMap<string, string>): void {
+    if (!mounted || expired || !showShifts || calendar !== data) return;
+    publishedShifts = shifts;
+    shiftStaffNames = names;
+  }
+
+  function clearShiftOverlay(): void {
+    publishedShifts = [];
+    shiftStaffNames = new Map();
+  }
+
+  function toggleShifts(): void {
+    showShifts = !showShifts;
+    clearShiftOverlay();
+  }
 
   function tryLock(id: string): boolean {
     if (!mounted || loading || expired || (lockedBookingId && lockedBookingId !== id)) return false;
@@ -88,6 +107,8 @@
 
   function expire(): void {
     expired = true;
+    showShifts = false;
+    clearShiftOverlay();
     requestNumber++;
     data = null;
     branches = [];
@@ -104,6 +125,7 @@
     if (fromNavigation) { pendingVisit = undefined; visitNotice = ""; }
     const current = ++requestNumber;
     showShifts = false;
+    clearShiftOverlay();
     data = null;
     loading = true;
     error = "";
@@ -236,17 +258,17 @@
     <div class="empty-mini"><strong>Нет филиалов с часовым поясом</strong></div>
   {:else if data}
     <p>Часовой пояс: {data.timeZone}. Записей: {data.entries.length}.</p>
-    {#if !data.entries.length}
-      <div class="empty-mini"><strong>За выбранный период записей нет</strong><p>Это не означает, что всё время доступно для бронирования.</p></div>
-    {:else}
-      {#if data.days === 1 && data.rangeStartAt && data.rangeEndAt}
+    {#if data.days === 1 && data.rangeStartAt && data.rangeEndAt && (data.entries.length || publishedShifts.length)}
         <Button type="button" variant="outline" class="owner-timeline-toggle" aria-expanded={showTimeline} onclick={() => { showTimeline = !showTimeline; }}>
           {showTimeline ? "Скрыть сетку" : "Показать сетку"}
         </Button>
         {#if showTimeline}
-          <OwnerCalendarTimeline {data} onOpen={openTimelineBooking} />
+          <OwnerCalendarTimeline {data} {publishedShifts} {shiftStaffNames} onOpen={openTimelineBooking} />
         {/if}
       {/if}
+    {#if !data.entries.length}
+      <div class="empty-mini"><strong>За выбранный период записей нет</strong><p>Это не означает, что всё время доступно для бронирования.</p></div>
+    {:else}
       <div class="list-items owner-calendar-groups" aria-label="Записи за выбранный период">
         {#each groups as group (group.id)}
           <section class="owner-calendar-group">
@@ -274,14 +296,14 @@
       </div>
     {/if}
     {#if data.rangeStartAt && data.rangeEndAt}
-      <Button type="button" variant="outline" aria-expanded={showShifts} onclick={() => { showShifts = !showShifts; }} disabled={expired}>
+      <Button type="button" variant="outline" aria-expanded={showShifts} onclick={toggleShifts} disabled={expired}>
         {showShifts ? "Скрыть рабочие смены" : "Показать рабочие смены"}
       </Button>
       {#if showShifts}
         {#await import("./OwnerCalendarShifts.svelte")}
           <OwnerReadPlaceholder label="Загружаем раздел смен…" />
         {:then module}
-          <svelte:component this={module.default} {session} {reads} {data} />
+          <svelte:component this={module.default} {session} {reads} {data} onSnapshot={receiveShifts} />
         {:catch}
           <p role="alert">Не удалось открыть раздел смен. Сверните и откройте его повторно.</p>
         {/await}
