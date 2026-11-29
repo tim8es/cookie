@@ -304,3 +304,101 @@ export async function readOwnerBookingDetail(
     throw new BookingDetailReadError("invalid-response");
   }
 }
+
+export interface OwnerCalendarMonth {
+  readonly locationId: string;
+  readonly month: string;
+  readonly timeZone: string;
+  readonly days: readonly {
+    readonly localDate: string;
+    readonly visits: number;
+  }[];
+}
+
+export function isCalendarMonth(month: string): boolean {
+  return /^20\d{2}-(0[1-9]|1[0-2])$/.test(month);
+}
+
+/** UTC arithmetic on civil date labels, not on branch instants. */
+export function monthDates(month: string): string[] {
+  if (!isCalendarMonth(month)) return [];
+  const first = new Date(month + "-01T00:00:00Z");
+  const end = new Date(first);
+  end.setUTCMonth(end.getUTCMonth() + 1);
+  return Array.from(
+    { length: (end.getTime() - first.getTime()) / 86400000 },
+    (_, index) =>
+      new Date(first.getTime() + index * 86400000).toISOString().slice(0, 10),
+  );
+}
+
+export async function readOwnerCalendarMonth(
+  session: VerifiedOwnerSession,
+  locationId: string,
+  month: string,
+  fetcher: typeof fetch = globalThis.fetch,
+): Promise<OwnerCalendarMonth> {
+  if (Date.now() / 1000 >= session.expiresAtUnixSeconds)
+    throw new CalendarReadError("unauthorized");
+  if (!UUID.test(session.tenantId) || !UUID.test(locationId)) {
+    throw new CalendarReadError("invalid-period");
+  }
+  const dates = monthDates(month);
+  if (!dates.length) throw new CalendarReadError("invalid-period");
+  const query = new URLSearchParams({ locationId, month });
+  let response: Response;
+  try {
+    response = await fetcher(
+      "/v1/organizations/" +
+        session.tenantId +
+        "/owner-calendar-month?" +
+        query,
+      {
+        method: "GET",
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        headers: { authorization: "Bearer " + session.accessToken },
+      },
+    );
+  } catch {
+    throw new CalendarReadError("unavailable");
+  }
+  if (response.status === 401 || response.status === 403)
+    throw new CalendarReadError("unauthorized");
+  if (response.status === 404)
+    throw new CalendarReadError("branch-unavailable");
+  if (response.status === 400 || response.status === 422)
+    throw new CalendarReadError("invalid-period");
+  if (response.status === 409) throw new CalendarReadError("period-too-dense");
+  if (response.status !== 200) throw new CalendarReadError("unavailable");
+  try {
+    const data = (await response.json()) as Partial<OwnerCalendarMonth>;
+    if (
+      !data ||
+      data.locationId !== locationId ||
+      data.month !== month ||
+      !zone(data.timeZone) ||
+      !Array.isArray(data.days) ||
+      data.days.length !== dates.length ||
+      !data.days.every(
+        (day, index) =>
+          day &&
+          day.localDate === dates[index] &&
+          Number.isSafeInteger(day.visits) &&
+          day.visits >= 0,
+      )
+    ) {
+      throw new Error("invalid");
+    }
+    return {
+      locationId,
+      month,
+      timeZone: data.timeZone,
+      days: data.days.map(({ localDate, visits }) => ({ localDate, visits })),
+    };
+  } catch {
+    throw new CalendarReadError("invalid-response");
+  }
+}
