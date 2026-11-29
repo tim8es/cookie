@@ -184,6 +184,72 @@ async function loadAndEnterTelegram(cdp, origin, proof, previous, role) {
   return script;
 }
 
+// Cold reloads in a disposable Chromium profile. The session cookie, if
+// present, is intentionally preserved; HTTP cache and JS module memory are
+// cold. Measure readiness inside the new document, not CDP polling latency.
+async function benchmarkColdStart(cdp, surface, condition, requiredPath) {
+  const profiles = [
+    { name: "loopback", latency: 0, downloadThroughput: -1, uploadThroughput: -1 },
+    { name: "limited-150ms-1600-750kbps", latency: 150, downloadThroughput: 200000, uploadThroughput: 93750 },
+  ];
+  const source = `(() => {
+    const check = () => {
+      const resources = performance.getEntriesByType("resource").filter(r =>
+        new URL(r.name).origin === location.origin && r.responseEnd > 0);
+      if (!(${condition}) || !resources.some(r => new URL(r.name).pathname.endsWith(${JSON.stringify(requiredPath)}))) {
+        requestAnimationFrame(check);
+        return;
+      }
+      const readyMs = performance.now();
+      const js = resources.filter(r => new URL(r.name).pathname.endsWith(".js"));
+      const api = resources.filter(r => new URL(r.name).pathname.startsWith("/v1/"));
+      const paint = performance.getEntriesByName("first-contentful-paint")[0];
+      window.__kukiColdStart = {
+        readyMs,
+        fcpMs: paint?.startTime ?? null,
+        jsTransferBytes: js.reduce((sum,r)=>sum+r.transferSize,0),
+        jsDecodedBytes: js.reduce((sum,r)=>sum+r.decodedBodySize,0),
+        jsCount: js.length,
+        apiCount: api.length,
+      };
+    };
+    requestAnimationFrame(check);
+  })()`;
+  const { identifier } = await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source });
+  try {
+    await viewport(cdp, 375, 812);
+    await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+    for (const { name, ...network } of profiles) {
+      await cdp.send("Network.emulateNetworkConditions", { offline: false, ...network });
+      const samples = [];
+      for (let run=0; run<3; run++) {
+        const oldOrigin = await evaluate(cdp, "performance.timeOrigin");
+        await cdp.send("Page.reload", { ignoreCache: true });
+        const sample = await poll("cold " + surface + " " + name, () =>
+          evaluate(cdp, "performance.timeOrigin!==" + JSON.stringify(oldOrigin) + " && window.__kukiColdStart"), 45000);
+        assert.ok(Number.isFinite(sample.readyMs) && sample.readyMs > 0);
+        assert.ok(sample.jsCount > 0 && sample.jsDecodedBytes > 0 && sample.apiCount > 0);
+        samples.push(sample);
+      }
+      const stats = key => {
+        const values = samples.map(s=>s[key]).filter(Number.isFinite).sort((a,b)=>a-b);
+        const round = n=>Math.round(n*10)/10;
+        return values.length ? {n:values.length,min:round(values[0]),median:round(values[Math.floor(values.length/2)]),max:round(values.at(-1))} : null;
+      };
+      console.log("PERF_COLD_CI " + JSON.stringify({
+        surface, profile:name, width:375, height:812, cacheDisabled:true,
+        readyMs:stats("readyMs"), fcpMs:stats("fcpMs"),
+        jsTransferBytes:stats("jsTransferBytes"), jsDecodedBytes:stats("jsDecodedBytes"),
+        jsCount:stats("jsCount"), apiCount:stats("apiCount"),
+      }));
+    }
+  } finally {
+    await cdp.send("Network.emulateNetworkConditions", { offline:false, latency:0, downloadThroughput:-1, uploadThroughput:-1 });
+    await cdp.send("Network.setCacheDisabled", { cacheDisabled:false });
+    await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
+}
+
 // Read-only navigation measurements on this isolated synthetic CI workspace.
 // Measure browser time, not CDP/polling latency. Report no URLs, IDs or payloads.
 async function benchmarkOwnerNavigation(cdp) {
@@ -470,6 +536,12 @@ async function main() {
     }
     await viewport(cdp,375,812);
 
+    await benchmarkColdStart(cdp, "anonymous-auth",
+      "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Я представляю бизнес'&&!b.disabled) && !document.querySelector('.real-owner-nav')",
+      "/v1/auth/methods");
+    assert.equal(responses.filter(ownerChunk).length,0,"Cold anonymous loads must not download owner workspace");
+    assert.equal(responses.filter(deferredOwnerRoute).length,0,"Cold anonymous loads must not download owner routes");
+
     const onboardingOrganization = "Synthetic onboarding salon";
     const onboardingLocation = "Synthetic onboarding branch";
     script = await load(cdp, origin, signedProof(botToken, onboardingUserId), script);
@@ -529,6 +601,9 @@ async function main() {
     await requireDom(cdp,"same verified organization restored",
       "document.querySelector('[data-component=PageHeader]')?.innerText.includes("+JSON.stringify(onboardingOrganization)+")");
     assert.ok(responses.slice(beforeRestore).some(r=>r.path.endsWith("/session-context")&&r.status===200));
+    await benchmarkColdStart(cdp, "restored-owner-overview",
+      "!!document.querySelector('.real-owner-nav') && document.querySelector('[data-component=PageHeader]')?.innerText.includes("+JSON.stringify(onboardingOrganization)+") && document.querySelector('.list-items')?.innerText.includes("+JSON.stringify(onboardingLocation)+")",
+      "/session-context");
     await button(cdp, "Сменить кабинет");
     await requireDom(cdp, "returned to identity chooser without sign-in",
       "document.body.innerText.includes('Настройте kuki') && !document.querySelector('.real-owner-nav')");
