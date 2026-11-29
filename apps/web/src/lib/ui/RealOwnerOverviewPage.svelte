@@ -3,6 +3,7 @@
   import PageHeader from "../components/rhythm/PageHeader.svelte";
   import { onMount } from "svelte";
   import type { OwnerReads } from "../owner-reads";
+  import type { OwnerCalendarVisitTarget } from "../owner-calendar-api";
   import OwnerReadPlaceholder from "./OwnerReadPlaceholder.svelte";
   import OwnerDayOverview from "./OwnerDayOverview.svelte";
   import { Button } from "../components/ui/button/index.js";
@@ -18,7 +19,7 @@
   export let onOpenLocations: () => void;
   export let onOpenServices: () => void;
   export let onOpenStaff: () => void;
-  export let onOpenCalendar: (locationId: string) => void;
+  export let onOpenCalendar: (locationId: string, visit?: OwnerCalendarVisitTarget) => void;
 
   let overview: RealWorkspaceOverview | null = null;
   let loading = true;
