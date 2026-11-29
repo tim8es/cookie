@@ -5,7 +5,7 @@
   import VisitRow from "../components/rhythm/VisitRow.svelte";
   import type { VerifiedOwnerSession } from "../owner-auth";
   import { branchToday, type OwnerReads } from "../owner-reads";
-  import { CalendarReadError, type CalendarStatus, type OwnerCalendar } from "../owner-calendar-api";
+  import { CalendarReadError, type CalendarStatus, type OwnerCalendar, type OwnerCalendarVisitTarget } from "../owner-calendar-api";
   import { summarizeOwnerDay } from "../owner-overview-day";
   import type { WorkspaceLocation } from "../workspace-overview-api";
   import OwnerReadPlaceholder from "./OwnerReadPlaceholder.svelte";
@@ -14,7 +14,7 @@
   export let reads: OwnerReads;
   export let locations: readonly WorkspaceLocation[];
   export let selectedId = "";
-  export let onOpenCalendar: (locationId: string) => void;
+  export let onOpenCalendar: (locationId: string, visit?: OwnerCalendarVisitTarget) => void;
 
   let data: OwnerCalendar | null = null;
   let loading = false;
@@ -105,6 +105,10 @@
             subtitle: entry.staffName,
             status: statusNames[entry.status],
             amountLabel: currency.format(Number(entry.priceKopecks) / 100),
+          }} onOpen={() => {
+            if (data && data.locationId === selectedId) {
+              onOpenCalendar(data.locationId, { bookingId: entry.id, localDate: data.localDate });
+            }
           }} />
         {/each}
         {#if data.entries.length > limit}
