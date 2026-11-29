@@ -120,9 +120,7 @@ test("published windows extend the axis and include staff without visits", () =>
   assert.equal(second?.id, "staff:other");
   assert.equal(second?.label, first?.label);
   assert.deepEqual(second?.events, []);
-  assert.deepEqual(second?.windows, [
-    { id: "late", top: 1260, height: 120 },
-  ]);
+  assert.deepEqual(second?.windows, [{ id: "late", top: 1260, height: 120 }]);
   assert.equal(result?.duration, 1380);
 });
 
