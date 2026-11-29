@@ -274,9 +274,9 @@
       </div>
     {/if}
     {#if data.rangeStartAt && data.rangeEndAt}
-      <ActionButton onclick={() => { showShifts = !showShifts; }} disabled={expired}>
+      <Button type="button" variant="outline" aria-expanded={showShifts} onclick={() => { showShifts = !showShifts; }} disabled={expired}>
         {showShifts ? "Скрыть рабочие смены" : "Показать рабочие смены"}
-      </ActionButton>
+      </Button>
       {#if showShifts}
         {#await import("./OwnerCalendarShifts.svelte")}
           <OwnerReadPlaceholder label="Загружаем раздел смен…" />
