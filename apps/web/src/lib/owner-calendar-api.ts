@@ -349,10 +349,7 @@ export async function readOwnerCalendarMonth(
   let response: Response;
   try {
     response = await fetcher(
-      "/v1/organizations/" +
-        session.tenantId +
-        "/owner-calendar-month?" +
-        query,
+      "/v1/organizations/" + session.tenantId + "/owner-calendar-month?" + query,
       {
         method: "GET",
         credentials: "omit",
@@ -392,7 +389,8 @@ export async function readOwnerCalendarMonth(
     ) {
       throw new Error("invalid");
     }
-    if (!Number.isSafeInteger(data.days.reduce((sum, day) => sum + day.visits, 0))) {
+    const total = data.days.reduce((sum, day) => sum + day.visits, 0);
+    if (!Number.isSafeInteger(total)) {
       throw new Error("invalid total");
     }
     return {
