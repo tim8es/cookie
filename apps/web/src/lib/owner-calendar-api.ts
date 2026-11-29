@@ -31,6 +31,12 @@ export interface OwnerCalendar {
   readonly rangeEndAt?: string;
   readonly entries: OwnerCalendarEntry[];
 }
+/** A transient UI shortcut; never an authorization or booking receipt. */
+export interface OwnerCalendarVisitTarget {
+  readonly bookingId: string;
+  readonly localDate: string;
+}
+
 export class CalendarReadError extends Error {
   constructor(
     readonly reason:
