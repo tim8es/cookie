@@ -48,12 +48,10 @@ function ownerRouteBudget(): Plugin {
         for (const root of roots) visit(root);
         return [...seen];
       };
-      const chunks = Object.values(bundle).filter(
-        (item) => item.type === "chunk",
-      );
-      const entry = closure(
-        chunks.filter((item) => item.isEntry).map((item) => item.fileName),
-      );
+      const items = Object.values(bundle);
+      const chunks = items.filter((item) => item.type === "chunk");
+      const entries = chunks.filter((item) => item.isEntry);
+      const entry = closure(entries.map((item) => item.fileName));
       const routes = [
         "RealOwnerWorkspace",
         "RealOwnerCalendarPage",
@@ -65,25 +63,24 @@ function ownerRouteBudget(): Plugin {
       ];
       const owners = new Map<string, string[]>();
       for (const route of routes) {
+        const suffix = "/" + route + ".svelte";
+        const matches = (id: string) => {
+          const name = id.replaceAll("\\", "/").split("?")[0];
+          return name?.endsWith(suffix);
+        };
         const files = chunks
-          .filter((item) =>
-            Object.keys(item.modules).some((id) =>
-              id
-                .replaceAll("\\", "/")
-                .split("?")[0]
-                ?.endsWith("/" + route + ".svelte"),
-            ),
-          )
+          .filter((item) => Object.keys(item.modules).some(matches))
           .map((item) => item.fileName);
         if (!files.length || files.some((file) => entry.includes(file))) {
-          this.error("Owner route missing or eager in runtime entry: " + route);
+          this.error("Owner route missing/eager: " + route);
         }
         owners.set(route, files);
       }
       const workspace = closure(owners.get("RealOwnerWorkspace") ?? []);
       for (const route of routes.slice(1)) {
-        if (owners.get(route)?.some((file) => workspace.includes(file))) {
-          this.error("Non-default owner route eager in workspace: " + route);
+        const files = owners.get(route) ?? [];
+        if (files.some((file) => workspace.includes(file))) {
+          this.error("Non-default route eager: " + route);
         }
       }
       const size = (files: string[]) =>
