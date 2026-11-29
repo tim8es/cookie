@@ -2,6 +2,7 @@ import { svelte, vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig, type Plugin } from "vite";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 
 // Fail the actual build if its executable dependency graph contains a
 // legacy fixture controller or adapter, even if the route is unreachable.
@@ -28,11 +29,88 @@ function runtimeWithoutMock(): Plugin {
   };
 }
 
+// Report the actual static JavaScript closure, not all lazy chunks.
+// A route may be downloaded after auth but must not be part of the entry.
+function ownerRouteBudget(): Plugin {
+  return {
+    name: "owner-route-budget",
+    apply: "build",
+    generateBundle(_options, bundle) {
+      const closure = (roots: string[]) => {
+        const seen = new Set<string>();
+        const visit = (file: string) => {
+          if (seen.has(file)) return;
+          const item = bundle[file];
+          if (item?.type !== "chunk") return;
+          seen.add(file);
+          for (const dependency of item.imports) visit(dependency);
+        };
+        for (const root of roots) visit(root);
+        return [...seen];
+      };
+      const chunks = Object.values(bundle).filter(
+        (item) => item.type === "chunk",
+      );
+      const entry = closure(
+        chunks.filter((item) => item.isEntry).map((item) => item.fileName),
+      );
+      const routes = [
+        "RealOwnerWorkspace",
+        "RealOwnerCalendarPage",
+        "RealOwnerOverviewPage",
+        "RealOwnerStaffPage",
+        "RealOwnerLocationsPage",
+        "RealOwnerSchedulePage",
+        "RealOwnerAppearancePage",
+      ];
+      const owners = new Map<string, string[]>();
+      for (const route of routes) {
+        const files = chunks
+          .filter((item) =>
+            Object.keys(item.modules).some((id) =>
+              id
+                .replaceAll("\\", "/")
+                .split("?")[0]
+                ?.endsWith("/" + route + ".svelte"),
+            ),
+          )
+          .map((item) => item.fileName);
+        if (!files.length || files.some((file) => entry.includes(file))) {
+          this.error("Owner route missing or eager in runtime entry: " + route);
+        }
+        owners.set(route, files);
+      }
+      const workspace = closure(owners.get("RealOwnerWorkspace") ?? []);
+      for (const route of routes.slice(1)) {
+        if (owners.get(route)?.some((file) => workspace.includes(file))) {
+          this.error("Non-default owner route eager in workspace: " + route);
+        }
+      }
+      const size = (files: string[]) =>
+        files.reduce((sum, file) => {
+          const item = bundle[file];
+          return sum + (item?.type === "chunk" ? gzipSync(item.code).length : 0);
+        }, 0);
+      console.log(
+        "PERF_RUNTIME_BUNDLE " +
+          JSON.stringify({
+            entryGzipBytes: size(entry),
+            entryChunks: entry.length,
+            workspaceAdditionalGzipBytes: size(
+              workspace.filter((file) => !entry.includes(file)),
+            ),
+            totalGzipBytes: size(chunks.map((item) => item.fileName)),
+          }),
+      );
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => ({
   plugins: [
     tailwindcss(),
     svelte({ preprocess: vitePreprocess({ script: true }) }),
-    ...(mode === "ui-fixture" ? [] : [runtimeWithoutMock()]),
+    ...(mode === "ui-fixture" ? [] : [runtimeWithoutMock(), ownerRouteBudget()]),
   ],
   resolve: {
     alias: { $lib: path.resolve(import.meta.dirname, "src/lib") },
