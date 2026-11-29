@@ -1866,6 +1866,22 @@ async function main() {
     assert.equal(ownerMoveRequests,1,"Unknown owner move must not auto-retry");
     await requireDom(cdp,"unknown move locks calendar navigation","document.querySelector('.owner-calendar select')?.disabled && document.querySelector('.owner-calendar input[type=date]')?.disabled && [...document.querySelectorAll('.owner-calendar .calendar-move button,.owner-calendar .segmented button')].every(b=>b.disabled) && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Обновить'&&b.disabled)");
 
+    // A committed operation with a lost response must survive workspace navigation.
+    const assertOwnerNavigationLocked=async()=>{
+      await requireDom(cdp,"owner shell locks other sections",
+        "[...document.querySelectorAll('.real-owner-nav button[data-screen]')].filter(b=>b.dataset.screen!=='calendar').every(b=>b.disabled) && !!document.querySelector('.owner-operation-navigation-notice')");
+      const lockedHref=await evaluate(cdp,"location.pathname+location.search+location.hash");
+      await evaluate(cdp,"(()=>{const b=document.querySelector('.real-owner-nav button[data-screen=home]');b?.dispatchEvent(new MouseEvent('click',{bubbles:true}));})()");
+      await requireDom(cdp,"direct navigation cannot discard unresolved operation",
+        "!!"+ownerEditRoot+" && location.pathname==='/calendar'");
+      // Simulate the history location transition without navigating away from
+      // the test document; exercise the actual popstate handler.
+      await evaluate(cdp,"history.pushState(null,'','/overview'+location.search+location.hash);window.dispatchEvent(new PopStateEvent('popstate'))");
+      assert.equal(await evaluate(cdp,"location.pathname+location.search+location.hash"),lockedHref);
+      await requireDom(cdp,"history transition preserves retry card","!!"+ownerEditRoot+" && !!document.querySelector('.owner-operation-navigation-notice')");
+      assert.equal(await evaluate(cdp,"(()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;})()"),true);
+    };
+    await assertOwnerNavigationLocked();
     const ownerMoved=await pool.query(
       "SELECT start_at,status,price_kopecks_snapshot::text AS price,staff_id::text AS staff,service_id::text AS service,location_id::text AS location FROM cookie_booking.bookings WHERE tenant_id=$1::uuid AND id=$2::uuid",
       [owner.tenantId,bookingId],
@@ -1911,6 +1927,7 @@ async function main() {
       "(()=>{const root="+ownerEditRoot+";return root?.querySelector('button[aria-expanded=false]')&&!root?.querySelector('.owner-calendar-move')})()");
     assert.equal(ownerMoveRequests,2,"Owner move must retry exactly once after explicit confirmation");
     await requireDom(cdp,"confirmed move unlocks calendar navigation","document.querySelector('.owner-calendar select')?.disabled===false && document.querySelector('.owner-calendar input[type=date]')?.disabled===false");
+    await requireDom(cdp,"resolved move unlocks workspace sections","!document.querySelector('.owner-operation-navigation-notice') && [...document.querySelectorAll('.real-owner-nav button[data-screen]')].every(b=>!b.disabled)");
     const keys=await evaluate(cdp,"window.__kukiOwnerMoveKeys");
     assert.equal(keys.length,4,"Capture initial, two rejected and final real replay attempts");
     assert.equal(typeof keys[0],"string");
@@ -1950,6 +1967,7 @@ async function main() {
     assert.deepEqual(ownerCommitted.rows,[{status:"CancelledByBusiness",price:"125050"}]);
     assert.equal(ownerCancellationRequests,1,"Unknown owner result may not spontaneously retry");
     await requireDom(cdp,"unknown cancellation retains calendar navigation lock","document.querySelector('.owner-calendar select')?.disabled && document.querySelector('.owner-calendar input[type=date]')?.disabled && [...document.querySelectorAll('.owner-calendar .calendar-move button,.owner-calendar .segmented button')].every(b=>b.disabled)");
+    await assertOwnerNavigationLocked();
     const cancellationEffects=async()=> (await pool.query(
       "SELECT (SELECT count(*)::int FROM cookie_booking.booking_state_audit WHERE tenant_id=$1::uuid AND booking_id=$2::uuid) AS audits,(SELECT count(*)::int FROM cookie_booking.command_receipts WHERE tenant_id=$1::uuid AND booking_id=$2::uuid AND operation='booking.cancel') AS receipts,(SELECT count(*)::int FROM cookie_jobs.outbox_events WHERE tenant_id=$1::uuid AND topic='booking.cancelled' AND payload->>'bookingId'=$2::text) AS events",
       [owner.tenantId,bookingId],
@@ -1983,6 +2001,7 @@ async function main() {
     await requireDom(cdp,"owner calendar refreshed after acknowledged same-key receipt",
       "(()=>{const rows=[...document.querySelectorAll('[aria-label=\"Записи за выбранный период\"] .schedule-summary')];return rows.some(r=>r.querySelector('.owner-booking-detail[data-booking-id="+JSON.stringify(bookingId)+"]')&&r.querySelector('.status-pill')?.textContent==='Отменена салоном')})()");
     await requireDom(cdp,"confirmed cancellation unlocks calendar navigation","document.querySelector('.owner-calendar select')?.disabled===false && document.querySelector('.owner-calendar input[type=date]')?.disabled===false");
+    await requireDom(cdp,"resolved cancellation unlocks workspace sections","!document.querySelector('.owner-operation-navigation-notice') && [...document.querySelectorAll('.real-owner-nav button[data-screen]')].every(b=>!b.disabled)");
     const ownerEffects=await pool.query(
       "SELECT (SELECT count(*)::int FROM cookie_booking.booking_state_audit WHERE tenant_id=$1::uuid AND booking_id=$2::uuid) AS audits,(SELECT count(*)::int FROM cookie_booking.command_receipts WHERE tenant_id=$1::uuid AND booking_id=$2::uuid AND operation='booking.cancel') AS receipts,(SELECT count(*)::int FROM cookie_jobs.outbox_events WHERE tenant_id=$1::uuid AND topic='booking.cancelled' AND payload->>'bookingId'=$2::text) AS events",
       [owner.tenantId,bookingId],

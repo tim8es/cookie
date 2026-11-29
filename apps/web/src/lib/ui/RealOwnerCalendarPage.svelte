@@ -20,6 +20,7 @@
   export let initialLocationId = "";
   export let initialVisit: OwnerCalendarVisitTarget | undefined = undefined;
   export let onVisitConsumed: () => void = () => {};
+  export let onOperationLock: (locked: boolean) => void = () => {};
 
   let branches: Pick<RealLocation, "id" | "displayName" | "timeZone">[] = [];
   let branchId = "";
@@ -62,12 +63,16 @@
   function tryLock(id: string): boolean {
     if (!mounted || loading || expired || (lockedBookingId && lockedBookingId !== id)) return false;
     lockedBookingId = id;
+    onOperationLock(true);
     showAvailability = false;
     return true;
   }
 
   function releaseLock(id: string): void {
-    if (lockedBookingId === id) lockedBookingId = "";
+    if (lockedBookingId === id) {
+      lockedBookingId = "";
+      onOperationLock(false);
+    }
   }
 
   function openTimelineBooking(id: string): void {
@@ -242,6 +247,7 @@
     void load();
     return () => {
       mounted = false;
+      onOperationLock(false);
       window.clearTimeout(timer);
       requestNumber++;
     };
