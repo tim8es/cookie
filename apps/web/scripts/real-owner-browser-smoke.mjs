@@ -1274,11 +1274,37 @@ async function main() {
     const customerId = randomUUID();
     const bookingId = randomUUID();
     await pool.query("INSERT INTO cookie_customers.customers(tenant_id,id) VALUES($1,$2)",[owner.tenantId,customerId]);
-    await pool.query(
+    const insertCalendarFixture = (id,start) => pool.query(
       `INSERT INTO cookie_booking.bookings (tenant_id,id,customer_id,staff_id,location_id,service_id,status,start_at,end_at,occupied_until,service_duration_minutes_snapshot,post_service_buffer_minutes_snapshot,price_kopecks_snapshot)
        VALUES($1,$2,$3,$4,$5,$6,'Confirmed',$7::timestamptz,$7::timestamptz+interval '50 minutes',$7::timestamptz+interval '50 minutes',50,0,125050)`,
-      [owner.tenantId,bookingId,customerId,beforeRestart.staffId,locationId,beforeRestart.serviceId,date+"T06:00:00Z"],
+      [owner.tenantId,id,customerId,beforeRestart.staffId,locationId,beforeRestart.serviceId,start],
     );
+    const overviewBooking = randomUUID();
+    const todayResult = await pool.query("SELECT to_char(now() AT TIME ZONE $1, 'YYYY-MM-DD') AS day",[BRANCH_ZONE]);
+    const overviewDate = todayResult.rows[0].day;
+    await insertCalendarFixture(overviewBooking,overviewDate+"T06:00:00Z");
+    const openOverviewVisit = async () => {
+      await requireOverview(cdp);
+      await fill(cdp,".owner-day-overview select",locationId,"change");
+      await requireDom(cdp,"real overview visit available",
+        "document.querySelector('.owner-day-overview select')?.value==="+JSON.stringify(locationId)+" && document.querySelectorAll('.owner-day-overview [data-component=VisitRow] button').length===1");
+    };
+    await openOverviewVisit();
+    await evaluate(cdp,"document.querySelector('.owner-day-overview [data-component=VisitRow] button').click()");
+    await requireDom(cdp,"overview visit opens matching authorized branch/date/detail",
+      "document.querySelector('.owner-calendar select')?.value==="+JSON.stringify(locationId)+" && document.querySelector('.owner-calendar input[type=date]')?.value==="+JSON.stringify(overviewDate)+" && document.querySelector('.owner-booking-detail dl')?.innerText.includes("+JSON.stringify(overviewBooking)+") && document.querySelector('.owner-visit-heading')?.innerText.includes('Synthetic E2E Edited Service')");
+    for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+      await viewport(cdp,width,height);
+      await checkWidth(cdp,"RC9.4 overview visit detail "+width+"px");
+    }
+    // Remove the isolated fixture from today's feed after the next overview read.
+    // A fresh authorized calendar response must not open the now-stale target.
+    await openOverviewVisit();
+    await pool.query("DELETE FROM cookie_booking.bookings WHERE tenant_id=$1::uuid AND id=$2::uuid",[owner.tenantId,overviewBooking]);
+    await evaluate(cdp,"document.querySelector('.owner-day-overview [data-component=VisitRow] button').click()");
+    await requireDom(cdp,"stale overview visit is not opened",
+      "document.querySelector('.owner-calendar')?.innerText.includes('Запись больше не отображается') && !document.querySelector('.owner-booking-detail dl')");
+    await insertCalendarFixture(bookingId,date+"T06:00:00Z");
     await evaluate(cdp,"(()=>{const s=document.querySelector(\'.owner-calendar select\');s.value="+JSON.stringify(locationId)+";s.dispatchEvent(new Event(\'change\',{bubbles:true}));})()");
     await requireDom(cdp,"calendar branch loaded","document.querySelector(\'.owner-calendar input[type=date]\')?.disabled===false && document.querySelector(\'.owner-calendar select\')?.value==="+JSON.stringify(locationId));
     await fill(cdp,".owner-calendar input[type=date]",date,"change");

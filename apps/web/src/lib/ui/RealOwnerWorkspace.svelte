@@ -3,6 +3,7 @@
   import { createOwnerReads } from "../owner-reads";
   import type { VerifiedOwnerSession } from "../owner-auth";
   import type { Screen } from "../navigation";
+  import type { OwnerCalendarVisitTarget } from "../owner-calendar-api";
   import RealOwnerServicesPage from "./RealOwnerServicesPage.svelte";
   import RealOwnerStaffPage from "./RealOwnerStaffPage.svelte";
   import RealOwnerLocationsPage from "./RealOwnerLocationsPage.svelte";
@@ -18,6 +19,7 @@
   export let onAccessDenied: (session: VerifiedOwnerSession) => void;
 
   let overviewCalendarLocation = "";
+  let overviewVisit: OwnerCalendarVisitTarget | undefined;
   const currentSession = session;
   const reads = createOwnerReads(
     currentSession,
@@ -33,7 +35,7 @@
     onOpenLocations={() => onNavigate("locations")}
     onOpenServices={() => onNavigate("services")}
     onOpenStaff={() => onNavigate("staff")}
-    onOpenCalendar={(locationId) => { overviewCalendarLocation = locationId; onNavigate("calendar"); }}
+    onOpenCalendar={(locationId, visit) => { overviewCalendarLocation = locationId; overviewVisit = visit; onNavigate("calendar"); }}
   />
 {:else if screen === "services"}
   <RealOwnerServicesPage {session} {reads} />
@@ -42,7 +44,7 @@
 {:else if screen === "locations"}
   <RealOwnerLocationsPage {session} {reads} />
 {:else if screen === "calendar"}
-  <RealOwnerCalendarPage {session} {reads} initialLocationId={overviewCalendarLocation} />
+  <RealOwnerCalendarPage {session} {reads} initialLocationId={overviewCalendarLocation} initialVisit={overviewVisit} onVisitConsumed={() => { overviewVisit = undefined; }} />
 {:else if screen === "schedule"}
   {#await import("./RealOwnerSchedulePage.svelte")}
     <PageHeader title="Расписание" organization={session.organizationName} />

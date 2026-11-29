@@ -315,6 +315,14 @@
 }
 
 
+/* RC9.4 protected visit details. Keep long identifiers and action controls within the card. */
+.owner-visit-card { min-width: 0; max-width: 100%; margin-block: 10px; overflow-wrap: anywhere; }
+.owner-visit-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 8px; border-bottom: 1px solid var(--border); }
+.owner-visit-heading h4 { flex: 1 1 100%; margin: 0; font-size: 16px; }
+.owner-visit-heading strong { font-variant-numeric: tabular-nums; }
+.owner-visit-card button[data-slot=button] { min-height: 44px; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; margin-block: 3px; }
+.owner-visit-card .field, .owner-visit-card select, .owner-visit-card input { min-width: 0; max-width: 100%; }
+
 /* RC9.4 real day timeline: elapsed server minutes, not availability. */
 .owner-calendar .owner-timeline-toggle { min-height: 44px; margin-block: 8px; }
 .owner-day-timeline { min-width: 0; max-width: 100%; margin-block: 8px 16px; }
