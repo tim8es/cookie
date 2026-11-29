@@ -392,6 +392,9 @@ export async function readOwnerCalendarMonth(
     ) {
       throw new Error("invalid");
     }
+    if (!Number.isSafeInteger(data.days.reduce((sum, day) => sum + day.visits, 0))) {
+      throw new Error("invalid total");
+    }
     return {
       locationId,
       month,
