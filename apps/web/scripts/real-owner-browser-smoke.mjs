@@ -1315,6 +1315,25 @@ async function main() {
     await evaluate(cdp,"document.querySelector('.owner-timeline-button').click()");
     await requireDom(cdp,"timeline opens protected existing detail","document.querySelector('.owner-booking-detail dl')?.innerText.includes("+JSON.stringify(bookingId)+")");
     await checkWidth(cdp,"real day timeline");
+    const availabilityReads = responses.filter(r=>r.path.endsWith("/staging-availability")).length;
+    await button(cdp,"Проверить доступные интервалы");
+    await requireDom(cdp,"calendar availability uses only selected branch",
+      "document.querySelector('.owner-calendar-availability select')?.options.length===2 && !document.querySelector('.owner-calendar-availability input[type=date]')");
+    assert.equal(responses.filter(r=>r.path.endsWith("/staging-availability")).length,availabilityReads);
+    await evaluate(cdp,"(()=>{const s=document.querySelector('.owner-calendar-availability select');s.value=s.options[1].value;s.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    await button(cdp,"Проверить слоты");
+    await requireDom(cdp,"calendar receives server slots without overlap with the existing visit",
+      "(()=>{const starts=[...document.querySelectorAll('.owner-calendar-availability [data-slot-start]')];const start=Date.parse("+JSON.stringify(date+"T06:00:00Z")+");const end=start+50*60000;return starts.length>0&&starts.every(s=>Date.parse(s.dataset.slotStart)>=end||Date.parse(s.dataset.slotOccupiedUntil)<=start);})()");
+    assert.equal(responses.filter(r=>r.path.endsWith("/staging-availability")).length,availabilityReads+1);
+    for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+      await viewport(cdp,width,height);
+      await checkWidth(cdp,"calendar availability "+width+"px");
+      await checkLabeledControls(cdp,"calendar availability "+width+"px");
+    }
+    await button(cdp,"Скрыть доступные интервалы");
+    await requireDom(cdp,"closing availability discards prior results","!document.querySelector('.owner-calendar-availability')");
+    await button(cdp,"Проверить доступные интервалы");
+    await requireDom(cdp,"reopen starts without stale slots","document.querySelector('.owner-calendar-availability select')?.options.length===2 && !document.querySelector('.owner-calendar-availability [data-slot-start]')");
     const calendarShiftReads = responses.filter(r=>r.path.endsWith("/staging-shift-publication")).length;
     assert.equal(await evaluate(cdp,"!!document.querySelector('.owner-calendar-shifts')"),false,"Shift panel must start closed");
     await button(cdp,"Показать рабочие смены");
@@ -1333,7 +1352,7 @@ async function main() {
     await button(cdp,"Показать рабочие смены");
     await requireDom(cdp,"reopened shift panel restores overlay","!!document.querySelector('.owner-timeline-shift')");
     await button(cdp,"Неделя");
-    await requireDom(cdp,"shift panel closes on period change","!document.querySelector('.owner-calendar-shifts') && !document.querySelector('.owner-timeline-shift')");
+    await requireDom(cdp,"shift panel closes on period change","!document.querySelector('.owner-calendar-shifts') && !document.querySelector('.owner-timeline-shift') && !document.querySelector('.owner-calendar-availability')");
     await requireDom(cdp,"week reads persisted Booking","document.querySelector('[aria-label=\"Записи за выбранный период\"]')?.innerText.includes('Synthetic E2E Staff')");
     await requireDom(cdp,"seven local day groups without duplicate booking","document.querySelectorAll('.owner-calendar-group').length===7 && document.querySelectorAll('.owner-calendar-group [data-booking-id]').length===1");
     assert.ok(responses.some(r=>r.status===200&&r.path.endsWith("/owner-calendar")));
