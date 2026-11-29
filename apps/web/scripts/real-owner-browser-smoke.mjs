@@ -1320,13 +1320,20 @@ async function main() {
     await button(cdp,"Показать рабочие смены");
     await requireDom(cdp,"calendar shows existing published shift for selected branch and day",
       "document.querySelectorAll('.owner-calendar-shifts [data-component=ScheduleRow]').length===1 && document.querySelector('.owner-calendar-shifts [data-component=ScheduleRow]')?.innerText.includes('Synthetic E2E Staff')");
+    await requireDom(cdp,"published window overlays the same staff column",
+      "document.querySelectorAll('.owner-timeline-shift').length===1 && !!document.querySelector('.owner-timeline-shift')?.parentElement.querySelector('.owner-timeline-button') && document.querySelector('.owner-timeline-legend')?.innerText.includes('не свободный слот')");
     assert.equal(responses.filter(r=>r.path.endsWith("/staging-shift-publication")).length,calendarShiftReads+1,"One published shift read on demand");
     for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"real calendar shifts "+width+"px");
     }
+    await button(cdp,"Скрыть рабочие смены");
+    await requireDom(cdp,"hiding shifts removes overlay without removing bookings",
+      "!document.querySelector('.owner-timeline-shift') && !!document.querySelector('.owner-timeline-button')");
+    await button(cdp,"Показать рабочие смены");
+    await requireDom(cdp,"reopened shift panel restores overlay","!!document.querySelector('.owner-timeline-shift')");
     await button(cdp,"Неделя");
-    await requireDom(cdp,"shift panel closes on period change","!document.querySelector('.owner-calendar-shifts')");
+    await requireDom(cdp,"shift panel closes on period change","!document.querySelector('.owner-calendar-shifts') && !document.querySelector('.owner-timeline-shift')");
     await requireDom(cdp,"week reads persisted Booking","document.querySelector('[aria-label=\"Записи за выбранный период\"]')?.innerText.includes('Synthetic E2E Staff')");
     await requireDom(cdp,"seven local day groups without duplicate booking","document.querySelectorAll('.owner-calendar-group').length===7 && document.querySelectorAll('.owner-calendar-group [data-booking-id]').length===1");
     assert.ok(responses.some(r=>r.status===200&&r.path.endsWith("/owner-calendar")));
