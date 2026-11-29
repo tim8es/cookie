@@ -83,22 +83,22 @@ function ownerRouteBudget(): Plugin {
           this.error("Non-default route eager: " + route);
         }
       }
-      const size = (files: string[]) =>
-        files.reduce((sum, file) => {
+      function size(files: string[]): number {
+        let bytes = 0;
+        for (const file of files) {
           const item = bundle[file];
-          return sum + (item?.type === "chunk" ? gzipSync(item.code).length : 0);
-        }, 0);
-      console.log(
-        "PERF_RUNTIME_BUNDLE " +
-          JSON.stringify({
-            entryGzipBytes: size(entry),
-            entryChunks: entry.length,
-            workspaceAdditionalGzipBytes: size(
-              workspace.filter((file) => !entry.includes(file)),
-            ),
-            totalGzipBytes: size(chunks.map((item) => item.fileName)),
-          }),
-      );
+          if (item?.type === "chunk") bytes += gzipSync(item.code).length;
+        }
+        return bytes;
+      }
+      const additional = workspace.filter((file) => !entry.includes(file));
+      const metrics = {
+        entryGzipBytes: size(entry),
+        entryChunks: entry.length,
+        workspaceAdditionalGzipBytes: size(additional),
+        totalGzipBytes: size(chunks.map((item) => item.fileName)),
+      };
+      console.log("PERF_RUNTIME_BUNDLE " + JSON.stringify(metrics));
     },
   };
 }
@@ -107,7 +107,8 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     tailwindcss(),
     svelte({ preprocess: vitePreprocess({ script: true }) }),
-    ...(mode === "ui-fixture" ? [] : [runtimeWithoutMock(), ownerRouteBudget()]),
+    ...(mode === "ui-fixture" ? [] : [runtimeWithoutMock()]),
+    ...(mode === "ui-fixture" ? [] : [ownerRouteBudget()]),
   ],
   resolve: {
     alias: { $lib: path.resolve(import.meta.dirname, "src/lib") },
