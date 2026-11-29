@@ -55,5 +55,10 @@ test("selects overlap across actual DST bounds and excludes other branches", () 
 test("missing server bounds do not guess a calendar range", () => {
   const { rangeStartAt, rangeEndAt, ...legacy } = calendar;
   assert.ok(rangeStartAt && rangeEndAt);
-  assert.deepEqual(shiftsForCalendar(legacy, []), []);
+  const window = shift(
+    "visible",
+    "2027-03-14T08:00:00.000Z",
+    "2027-03-14T10:00:00.000Z",
+  );
+  assert.deepEqual(shiftsForCalendar(legacy, [window]), []);
 });
