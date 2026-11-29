@@ -204,3 +204,76 @@ export async function readOwnerBookingDetail(
     priceKopecks: row.price,
   };
 }
+
+export function isCalendarMonth(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^\d{4}-\d{2}$/.test(value) &&
+    isCalendarDate(value + "-01")
+  );
+}
+
+interface MonthCountRow extends QueryResultRow {
+  local_date: string;
+  visits: string;
+}
+
+/** Counts all booking statuses once, by branch-local start day.
+ * Carry-in visits belong to the first day, like the existing week list.
+ * No booking, customer or staff identifiers are returned. */
+export async function readOwnerCalendarMonth(
+  client: PoolClient,
+  tenantId: string,
+  locationId: string,
+  month: string,
+) {
+  if (!isCalendarMonth(month)) throw new CalendarRangeError();
+  const branch = await client.query<LocationRow>(
+    `SELECT time_zone FROM cookie_tenancy.locations
+      WHERE tenant_id=$1::uuid AND id=$2::uuid FOR SHARE`,
+    [tenantId, locationId],
+  );
+  const timeZone = branch.rows[0]?.time_zone;
+  if (!timeZone) throw new CalendarBranchUnavailable();
+  const startDate = month + "-01";
+  const endDate = new Date(startDate + "T00:00:00Z");
+  endDate.setUTCMonth(endDate.getUTCMonth() + 1);
+  let from: string;
+  let to: string;
+  try {
+    from = resolveLocalMinute(startDate + "T00:00", timeZone);
+    to = resolveLocalMinute(
+      endDate.toISOString().slice(0, 10) + "T00:00",
+      timeZone,
+    );
+  } catch {
+    throw new CalendarRangeError();
+  }
+  const result = await client.query<MonthCountRow>(
+    `SELECT to_char(GREATEST((b.start_at AT TIME ZONE $5::text)::date,$6::date),'YYYY-MM-DD') AS local_date,
+            count(*)::text AS visits
+       FROM cookie_booking.bookings b
+      WHERE b.tenant_id=$1::uuid AND b.location_id=$2::uuid
+        AND b.start_at >= $3::timestamptz - interval '24 hours'
+        AND b.start_at < $4::timestamptz AND b.end_at > $3::timestamptz
+      GROUP BY 1 ORDER BY 1`,
+    [tenantId, locationId, from, to, timeZone, startDate],
+  );
+  const counts = new Map(
+    result.rows.map((row) => [row.local_date, Number(row.visits)]),
+  );
+  const days = [];
+  for (
+    let ms = Date.parse(startDate + "T00:00:00Z");
+    ms < endDate.getTime();
+    ms += 86400000
+  ) {
+    const localDate = new Date(ms).toISOString().slice(0, 10);
+    const visits = counts.get(localDate) ?? 0;
+    if (!Number.isSafeInteger(visits) || visits < 0) {
+      throw new CalendarOverflow();
+    }
+    days.push({ localDate, visits });
+  }
+  return { locationId, month, timeZone, days };
+}

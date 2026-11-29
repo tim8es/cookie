@@ -232,6 +232,7 @@ test(
       );
       const read = async (path = url) =>
         app.inject({ method: "GET", url: path, headers });
+      await seed("2027-03-01T04:30:00Z", "Completed");
       const day = await read();
       assert.equal(day.statusCode, 200);
       assert.deepEqual(
@@ -274,6 +275,48 @@ test(
         url + "&customerId=" + customerId,
       ])
         assert.equal((await read(invalid)).statusCode, 400);
+
+      // The month read is an aggregate only; no identifiers or price snapshots.
+      const monthUrl =
+        prefix +
+        "/owner-calendar-month?locationId=" +
+        owner.locationId +
+        "&month=2027-03";
+      const month = await read(monthUrl);
+      assert.equal(month.statusCode, 200, month.body);
+      assert.equal(month.headers["cache-control"], "no-store");
+      const summary = month.json();
+      assert.equal(summary.days.length, 31);
+      assert.deepEqual(
+        summary.days.filter((day: { visits: number }) => day.visits > 0),
+        [
+          { localDate: "2027-03-01", visits: 1 },
+          { localDate: "2027-03-13", visits: 2 },
+          { localDate: "2027-03-14", visits: 2 },
+          { localDate: "2027-03-15", visits: 1 },
+        ],
+      );
+      assert.ok(!month.body.includes(customerId));
+      assert.ok(!month.body.includes(confirmed));
+      assert.ok(!month.body.includes(staffId));
+      const otherMonth = await read(
+        monthUrl.replace(owner.locationId, otherBranch),
+      );
+      assert.equal(otherMonth.statusCode, 200);
+      assert.equal(otherMonth.json().days[13].visits, 1);
+      assert.equal(
+        (await read(monthUrl.replace(owner.locationId, randomUUID())))
+          .statusCode,
+        404,
+      );
+      assert.equal(
+        (await app.inject({ method: "GET", url: monthUrl })).statusCode,
+        401,
+      );
+      assert.equal(
+        (await read(monthUrl.replace("2027-03", "2027-13"))).statusCode,
+        400,
+      );
 
       // Read works without staging grant and without active offers. No Booking
       // write route is wired, and no customer field is returned.
@@ -356,6 +399,7 @@ test(
         const formerOwner = await replay();
         assert.equal(formerOwner.statusCode, 403, formerOwner.body);
         assert.deepEqual(formerOwner.json(), { error: "forbidden" });
+        assert.equal((await read(monthUrl)).statusCode, 403);
       } finally {
         await pool.query(
           "UPDATE cookie_tenancy.organizations SET owner_identity_id=$2::uuid WHERE id=$1::uuid",
@@ -391,8 +435,10 @@ test(
         [tenant],
       );
       assert.equal((await read()).statusCode, 403);
+      assert.equal((await read(monthUrl)).statusCode, 403);
       await app.inject({ method: "POST", url: "/v1/auth/logout", headers });
       assert.equal((await read()).statusCode, 401);
+      assert.equal((await read(monthUrl)).statusCode, 401);
       assert.equal((await replay()).statusCode, 401);
     } finally {
       await replayApp.close();
