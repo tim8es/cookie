@@ -12,6 +12,7 @@
   export let data: OwnerCalendar;
   export let session: VerifiedOwnerSession;
   export let reads: OwnerReads;
+  export let onSnapshot: (calendar: OwnerCalendar, shifts: PublishedShift[], names: ReadonlyMap<string, string>) => void = () => {};
 
   let generation = 0;
   let loading = true;
@@ -30,6 +31,7 @@
     shifts = [];
     names = new Map();
     hasMore = false;
+    onSnapshot(data, [], names);
     try {
       const [result, directory] = await Promise.all([
         readPublishedShifts(session, reads.fetch),
@@ -43,6 +45,7 @@
       shifts = shiftsForCalendar(data, result.published);
       names = new Map(directory.staff.map(member => [member.id, member.displayName]));
       hasMore = result.hasMore;
+      onSnapshot(data, shifts, names);
     } catch {
       if (generation === current) error = "Не удалось подтвердить опубликованные смены. Повторите загрузку.";
     } finally {
