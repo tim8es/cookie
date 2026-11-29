@@ -346,10 +346,11 @@ export async function readOwnerCalendarMonth(
   const dates = monthDates(month);
   if (!dates.length) throw new CalendarReadError("invalid-period");
   const query = new URLSearchParams({ locationId, month });
+  const root = "/v1/organizations/" + session.tenantId;
   let response: Response;
   try {
     response = await fetcher(
-      "/v1/organizations/" + session.tenantId + "/owner-calendar-month?" + query,
+      root + "/owner-calendar-month?" + query,
       {
         method: "GET",
         credentials: "omit",
