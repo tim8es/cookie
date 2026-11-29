@@ -1394,6 +1394,12 @@ async function main() {
     await requireDom(cdp, "real client move action", "Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Перенести запись'&&!b.disabled)");
     assert.equal(responses.filter(r=>r.path.endsWith("/staging-customer-history")).length,historyBeforeOpen,"Opening details uses the existing verified snapshot");
     await button(cdp, "Перенести запись");
+    await requireDom(cdp,"prepared move blocks refresh and retains safe exit","[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Обновить записи')?.disabled && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Отказаться от переноса'&&!b.disabled)");
+    const beforeAbandonMove = responses.filter(r=>r.path.endsWith("/staging-customer-history")).length;
+    await button(cdp,"Отказаться от переноса");
+    await requireDom(cdp,"abandoning unsent move unlocks history","[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Обновить записи'&&!b.disabled) && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Перенести запись'&&!b.disabled) && !document.querySelector('.history-draft-actions')");
+    assert.equal(responses.filter(r=>r.path.endsWith("/staging-customer-history")).length,beforeAbandonMove,"Abandoning unsent move must not fetch history");
+    await button(cdp, "Перенести запись");
     await requireDom(cdp, "server-local staging date and verified available slot",
       "(()=>{const panel=document.querySelector(" + JSON.stringify(historyPanel) + ");const datePicker=panel?.querySelector('input[type=date]');const select=panel?.querySelector('select');return datePicker?.value===" + JSON.stringify(date) +
       " && !panel.querySelector('input[type=datetime-local]') && [...(select?.options??[])].some(option=>option.value===" + JSON.stringify(moveAt) + ");})()");
@@ -1428,6 +1434,7 @@ async function main() {
     await requireDom(cdp,"pending move disables status filters","[...document.querySelectorAll('.history-filters button')].length===3 && [...document.querySelectorAll('.history-filters button')].every(b=>b.disabled)");
     await requireDom(cdp,"client move commit not acknowledged",
       clientMoveUnknown+"?.innerText.includes('Результат переноса не подтверждён')&&[..."+clientMoveUnknown+".querySelectorAll('button')].some(b=>b.textContent.trim()==='Повторить исходный перенос'&&!b.disabled)&&!"+clientMoveUnknown+".innerText.includes('Перенос подтверждён сервером')");
+    await requireDom(cdp,"unknown move allows history verification but not abandonment","[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Обновить записи'&&!b.disabled) && !document.querySelector('.history-draft-actions')");
     const readCommittedMove=()=>pool.query(
       "SELECT start_at,price_kopecks_snapshot::text AS price,service_id::text AS service,staff_id::text AS staff,location_id::text AS location,status FROM cookie_booking.bookings WHERE tenant_id=$1::uuid AND id=$2::uuid",
       [owner.tenantId,realBooking.rows[0].id],
@@ -1718,6 +1725,7 @@ async function main() {
     await evaluate(cdp,"[...document.querySelectorAll('.customer-history li')].find(row=>row.dataset.bookingId==="+JSON.stringify(restartBookingId)+").querySelector('button[aria-expanded]').click()");
     await requireDom(cdp, "fresh client before lost cancellation response", "Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Отменить запись'&&!b.disabled)");
     await button(cdp, "Отменить запись");
+    await requireDom(cdp,"prepared cancellation blocks history refresh","[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Обновить записи')?.disabled && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Оставить запись'&&!b.disabled)");
     await button(cdp, "Подтвердить отмену");
     await requireDom(cdp, "uncertain cancellation remains retryable", "document.body.innerText.includes('Результат отмены не подтверждён') && Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Повторить запрос отмены'&&!b.disabled)");
     const cancelledProjection = await durableBooking();
