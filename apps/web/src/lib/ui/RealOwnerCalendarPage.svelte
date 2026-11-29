@@ -39,6 +39,7 @@
   let pendingVisit: OwnerCalendarVisitTarget | undefined;
   let visitNotice = "";
   let showShifts = false;
+  let showAvailability = false;
   let publishedShifts: PublishedShift[] = [];
   let shiftStaffNames: ReadonlyMap<string, string> = new Map();
 
@@ -61,6 +62,7 @@
   function tryLock(id: string): boolean {
     if (!mounted || loading || expired || (lockedBookingId && lockedBookingId !== id)) return false;
     lockedBookingId = id;
+    showAvailability = false;
     return true;
   }
 
@@ -111,6 +113,7 @@
   function expire(): void {
     expired = true;
     showShifts = false;
+    showAvailability = false;
     clearShiftOverlay();
     requestNumber++;
     data = null;
@@ -129,6 +132,7 @@
     if (fromNavigation) { pendingVisit = undefined; visitNotice = ""; }
     const current = ++requestNumber;
     showShifts = false;
+    showAvailability = false;
     clearShiftOverlay();
     data = null;
     monthData = null;
@@ -341,6 +345,21 @@
           <svelte:component this={module.default} {session} {reads} {data} onSnapshot={receiveShifts} />
         {:catch}
           <p role="alert">Не удалось открыть раздел смен. Сверните и откройте его повторно.</p>
+        {/await}
+      {/if}
+    {/if}
+    {#if data.days === 1}
+      <Button type="button" variant="outline" aria-expanded={showAvailability} disabled={expired || !!lockedBookingId}
+        onclick={() => { if (!lockedBookingId) showAvailability = !showAvailability; }}>
+        {showAvailability ? "Скрыть доступные интервалы" : "Проверить доступные интервалы"}
+      </Button>
+      {#if showAvailability}
+        {#await import("./OwnerCalendarAvailability.svelte")}
+          <OwnerReadPlaceholder label="Загружаем раздел доступности…" />
+        {:then module}
+          <svelte:component this={module.default} {session} {reads} {data} locations={branches} />
+        {:catch}
+          <p role="alert">Не удалось открыть раздел доступности. Сверните и откройте его повторно.</p>
         {/await}
       {/if}
     {/if}
