@@ -250,7 +250,7 @@ export async function readOwnerCalendarMonth(
     throw new CalendarRangeError();
   }
   const result = await client.query<MonthCountRow>(
-    `SELECT to_char(GREATEST((b.start_at AT TIME ZONE $5::text)::date,$6::date),\'YYYY-MM-DD\') AS local_date,
+    `SELECT to_char(GREATEST((b.start_at AT TIME ZONE $5::text)::date,$6::date),'YYYY-MM-DD') AS local_date,
             count(*)::text AS visits
        FROM cookie_booking.bookings b
       WHERE b.tenant_id=$1::uuid AND b.location_id=$2::uuid
