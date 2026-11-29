@@ -25,6 +25,8 @@
     ? defaultOwnerScreen
     : ownerScreenFromPath(window.location.pathname) ?? defaultOwnerScreen;
   let ownerSession: VerifiedOwnerSession | null = null;
+  let ownerOperationLocked = false;
+  let lockedOwnerHref = "";
   let customerSession: VerifiedCustomerSession | null = null;
   let customerAuthNotice = "";
   let failedCustomerLoadLogoutPending = false;
@@ -62,8 +64,31 @@
       : null);
   }
 
+  function warnBeforeOwnerExit(event: BeforeUnloadEvent): void {
+    if (!ownerOperationLocked) return;
+    event.preventDefault();
+    event.returnValue = "";
+  }
+
+  function clearOwnerOperationLock(): void {
+    ownerOperationLocked = false;
+    lockedOwnerHref = "";
+    window.removeEventListener("beforeunload", warnBeforeOwnerExit);
+  }
+
+  function setOwnerOperationLock(session: VerifiedOwnerSession, locked: boolean): void {
+    if (ownerSession !== session) return;
+    if (!locked) { clearOwnerOperationLock(); return; }
+    if (ownerOperationLocked) return;
+    ownerOperationLocked = true;
+    lockedOwnerHref = window.location.pathname + window.location.search + window.location.hash;
+    window.addEventListener("beforeunload", warnBeforeOwnerExit);
+  }
+
+  $: if (!ownerSession && ownerOperationLocked) clearOwnerOperationLock();
+
   function navigateOwner(next: Screen): void {
-    if (!verifiedOwner) return;
+    if (!verifiedOwner || (ownerOperationLocked && next !== screen)) return;
     const target = ownerRouteHref(next, window.location);
     if (target !== window.location.pathname + window.location.search + window.location.hash) {
       window.history.pushState(null, "", target);
@@ -74,12 +99,22 @@
 
   onMount(() => {
     const onPopState = () => {
+      if (ownerOperationLocked && verifiedOwner) {
+        // Preserve the mounted operation and its original idempotency key.
+        // Replace the visited history entry rather than silently unmounting it.
+        if (lockedOwnerHref !== window.location.pathname + window.location.search + window.location.hash) {
+          window.history.replaceState(null, "", lockedOwnerHref);
+        }
+        rememberVerifiedOwner();
+        return;
+      }
       syncOwnerLocation(verifiedOwner);
       rememberVerifiedOwner();
     };
     window.addEventListener("popstate", onPopState);
     return () => {
       window.removeEventListener("popstate", onPopState);
+      clearOwnerOperationLock();
       stopOwnerExpiry?.();
       stopBrowserWatch?.();
       ownerSession = null;
@@ -206,6 +241,7 @@
   }
 
   function switchAccountContext(): void {
+    if (ownerOperationLocked) return;
     const current = customerSession ?? ownerSession;
     if (!current?.accessToken.startsWith("is_")) return;
     if (current.expiresAtUnixSeconds <= Math.floor(Date.now() / 1000)) return;
@@ -266,7 +302,7 @@
 
 <div class="app-shell real-owner-shell" data-cookie-mode="api" class:verified-owner-shell={verifiedOwner} class:rhythm-scope={verifiedOwner}>
   {#if verifiedOwner}
-    <Sidebar {screen} stepCount={0} realOwner={true} onNavigate={navigateOwner}
+    <Sidebar {screen} stepCount={0} realOwner={true} onNavigate={navigateOwner} navigationLocked={ownerOperationLocked}
       organizationName={ownerSession?.organizationName} onLogout={() => void logoutOwner()}
       onSwitchAccount={ownerSession?.accessToken.startsWith("is_") ? switchAccountContext : undefined} />
   {/if}
@@ -275,6 +311,9 @@
       <OnboardingHeader apiMode={true} label={customerMode ? "Клиентский staging" : "Вход и регистрация"} />
     {/if}
     <main class="content">
+      {#if verifiedOwner && ownerOperationLocked}
+        <p class="card owner-operation-navigation-notice" role="status">Переключение разделов приостановлено до подтверждения результата операции. Повторите исходный запрос в календаре. Выход из сеанса не восстанавливает незавершённую операцию.</p>
+      {/if}
       {#if customerSession}
         {#await import("./lib/ui/StagingCustomerGate.svelte")}
           <p class="card" role="status">Загружаем кабинет клиента…</p>
@@ -298,7 +337,7 @@
         {/await}
       {:else if verifiedOwner && ownerSession}
         {#key ownerSession}
-          <RealOwnerWorkspace session={ownerSession} {screen} onNavigate={navigateOwner} onAccessDenied={denyOwnerSession} />
+          <RealOwnerWorkspace session={ownerSession} {screen} onNavigate={navigateOwner} onAccessDenied={denyOwnerSession} onOperationLock={setOwnerOperationLock} />
         {/key}
       {:else if ownerAuthPhase === "signing-out"}
         <section class="state-card feedback-state" aria-label="Завершение сеанса">
