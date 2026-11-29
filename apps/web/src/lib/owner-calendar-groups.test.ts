@@ -4,6 +4,8 @@ import test from "node:test";
 import {
   CalendarReadError,
   readOwnerCalendar,
+  readOwnerCalendarMonth,
+  monthDates,
   type OwnerCalendar,
   type OwnerCalendarEntry,
 } from "./owner-calendar-api";
@@ -101,6 +103,32 @@ test("calendar parser accepts current and legacy IDs, rejects invalid IDs", asyn
         return error.reason === "invalid-response";
       },
     );
+  }
+});
+
+test("month dates cover leap years and year boundaries", () => {
+  assert.equal(monthDates("2028-02").length, 29);
+  assert.equal(monthDates("2027-02").length, 28);
+  assert.equal(monthDates("2099-12").at(-1), "2099-12-31");
+  assert.deepEqual(monthDates("2027-13"), []);
+});
+
+test("month read requires every local date exactly once", async () => {
+  const month = "2028-02";
+  const days = monthDates(month).map((localDate) => ({ localDate, visits: 0 }));
+  const summary = { locationId, month, timeZone: "Europe/Moscow", days };
+  const read = (body: unknown) =>
+    readOwnerCalendarMonth(session, locationId, month, async () =>
+      Response.json(body),
+    );
+  assert.deepEqual(await read(summary), summary);
+  for (const invalid of [
+    { ...summary, days: days.slice(1) },
+    { ...summary, locationId: otherStaff },
+    { ...summary, days: [days[1], ...days.slice(1)] },
+    { ...summary, days: [{ ...days[0], visits: -1 }, ...days.slice(1)] },
+  ]) {
+    await assert.rejects(read(invalid), CalendarReadError);
   }
 });
 
