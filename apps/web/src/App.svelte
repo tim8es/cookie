@@ -5,7 +5,6 @@
   import { Button } from "./lib/components/ui/button/index.js";
   import OnboardingHeader from "./lib/ui/OnboardingHeader.svelte";
   import IdentityAuthGate from "./lib/ui/IdentityAuthGate.svelte";
-  import RealOwnerWorkspace from "./lib/ui/RealOwnerWorkspace.svelte";
   import {
     revokeTelegramOwnerSession,
     watchOwnerSessionExpiry,
@@ -337,7 +336,16 @@
         {/await}
       {:else if verifiedOwner && ownerSession}
         {#key ownerSession}
-          <RealOwnerWorkspace session={ownerSession} {screen} onNavigate={navigateOwner} onAccessDenied={denyOwnerSession} onOperationLock={setOwnerOperationLock} />
+          {#await import("./lib/ui/RealOwnerWorkspace.svelte")}
+            <p class="card" role="status">Загружаем кабинет салона…</p>
+          {:then module}
+            <svelte:component this={module.default} session={ownerSession} {screen} onNavigate={navigateOwner} onAccessDenied={denyOwnerSession} onOperationLock={setOwnerOperationLock} />
+          {:catch}
+            <section class="card">
+              <p role="alert">Не удалось загрузить кабинет салона.</p>
+              <Button type="button" variant="outline" onclick={() => window.location.reload()}>Перезагрузить страницу</Button>
+            </section>
+          {/await}
         {/key}
       {:else if ownerAuthPhase === "signing-out"}
         <section class="state-card feedback-state" aria-label="Завершение сеанса">
