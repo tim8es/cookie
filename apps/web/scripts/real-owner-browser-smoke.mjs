@@ -1315,7 +1315,18 @@ async function main() {
     await evaluate(cdp,"document.querySelector('.owner-timeline-button').click()");
     await requireDom(cdp,"timeline opens protected existing detail","document.querySelector('.owner-booking-detail dl')?.innerText.includes("+JSON.stringify(bookingId)+")");
     await checkWidth(cdp,"real day timeline");
+    const calendarShiftReads = responses.filter(r=>r.path.endsWith("/staging-shift-publication")).length;
+    assert.equal(await evaluate(cdp,"!!document.querySelector('.owner-calendar-shifts')"),false,"Shift panel must start closed");
+    await button(cdp,"Показать рабочие смены");
+    await requireDom(cdp,"calendar shows existing published shift for selected branch and day",
+      "document.querySelectorAll('.owner-calendar-shifts [data-component=ScheduleRow]').length===1 && document.querySelector('.owner-calendar-shifts [data-component=ScheduleRow]')?.innerText.includes('Synthetic E2E Staff')");
+    assert.equal(responses.filter(r=>r.path.endsWith("/staging-shift-publication")).length,calendarShiftReads+1,"One published shift read on demand");
+    for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+      await viewport(cdp,width,height);
+      await checkWidth(cdp,"real calendar shifts "+width+"px");
+    }
     await button(cdp,"Неделя");
+    await requireDom(cdp,"shift panel closes on period change","!document.querySelector('.owner-calendar-shifts')");
     await requireDom(cdp,"week reads persisted Booking","document.querySelector('[aria-label=\"Записи за выбранный период\"]')?.innerText.includes('Synthetic E2E Staff')");
     await requireDom(cdp,"seven local day groups without duplicate booking","document.querySelectorAll('.owner-calendar-group').length===7 && document.querySelectorAll('.owner-calendar-group [data-booking-id]').length===1");
     assert.ok(responses.some(r=>r.status===200&&r.path.endsWith("/owner-calendar")));
