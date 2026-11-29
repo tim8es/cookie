@@ -1,21 +1,24 @@
 <script lang="ts">
   import ActionButton from "../components/rhythm/ActionButton.svelte";
   import PageHeader from "../components/rhythm/PageHeader.svelte";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { groupCalendar } from "../owner-calendar-groups";
   import { branchToday, type OwnerReads } from "../owner-reads";
   import OwnerReadPlaceholder from "./OwnerReadPlaceholder.svelte";
   import OwnerBookingDetail from "./OwnerBookingDetail.svelte";
   import OwnerCalendarTimeline from "./OwnerCalendarTimeline.svelte";
+  import type { PublishedShift } from "../staging-shift-publication-api";
   import { Button } from "../components/ui/button/index.js";
   import { Input } from "../components/ui/input/index.js";
   import type { VerifiedOwnerSession } from "../owner-auth";
   import { LocationApiFailure, type RealLocation } from "../locations-api";
-  import { CalendarReadError, type CalendarDays, type CalendarStatus, type OwnerCalendar } from "../owner-calendar-api";
+  import { CalendarReadError, type CalendarDays, type CalendarStatus, type OwnerCalendar, type OwnerCalendarVisitTarget } from "../owner-calendar-api";
 
   export let session: VerifiedOwnerSession;
   export let reads: OwnerReads;
   export let initialLocationId = "";
+  export let initialVisit: OwnerCalendarVisitTarget | undefined = undefined;
+  export let onVisitConsumed: () => void = () => {};
 
   let branches: Pick<RealLocation, "id" | "displayName" | "timeZone">[] = [];
   let branchId = "";
@@ -30,6 +33,27 @@
   let showTimeline = false;
   let calendarRoot: HTMLElement;
   let lockedBookingId = "";
+  let pendingVisit: OwnerCalendarVisitTarget | undefined;
+  let visitNotice = "";
+  let showShifts = false;
+  let publishedShifts: PublishedShift[] = [];
+  let shiftStaffNames: ReadonlyMap<string, string> = new Map();
+
+  function receiveShifts(calendar: OwnerCalendar, shifts: PublishedShift[], names: ReadonlyMap<string, string>): void {
+    if (!mounted || expired || !showShifts || calendar !== data) return;
+    publishedShifts = shifts;
+    shiftStaffNames = names;
+  }
+
+  function clearShiftOverlay(): void {
+    publishedShifts = [];
+    shiftStaffNames = new Map();
+  }
+
+  function toggleShifts(): void {
+    showShifts = !showShifts;
+    clearShiftOverlay();
+  }
 
   function tryLock(id: string): boolean {
     if (!mounted || loading || expired || (lockedBookingId && lockedBookingId !== id)) return false;
@@ -83,6 +107,8 @@
 
   function expire(): void {
     expired = true;
+    showShifts = false;
+    clearShiftOverlay();
     requestNumber++;
     data = null;
     branches = [];
@@ -96,7 +122,10 @@
       return;
     }
     if (lockedBookingId) return;
+    if (fromNavigation) { pendingVisit = undefined; visitNotice = ""; }
     const current = ++requestNumber;
+    showShifts = false;
+    clearShiftOverlay();
     data = null;
     loading = true;
     error = "";
@@ -110,8 +139,9 @@
         const initial = branches.find((branch) => branch.id === initialLocationId) ?? branches[0];
         branchId = initial?.id ?? "";
         date = initial?.timeZone ? branchToday(initial.timeZone) : "";
+        if (pendingVisit && initial?.id === initialLocationId) date = pendingVisit.localDate;
       }
-      if (!branchId) return;
+      if (!branchId) { pendingVisit = undefined; return; }
       const calendar = reads.calendar(branchId, date, days);
       if (fromNavigation) {
         // Coalesce rapid date changes before sending a new database read.
@@ -127,6 +157,19 @@
       }
     } finally {
       if (requestNumber === current) loading = false;
+    }
+    // Do not open a stale feed snapshot. Only the newly authorized calendar
+    // response may lead to a separate protected detail read.
+    if (requestNumber !== current || !data || !pendingVisit) return;
+    await tick();
+    if (!mounted || requestNumber !== current || !data || !pendingVisit || expired) return;
+    const target = pendingVisit;
+    pendingVisit = undefined;
+    if (data.locationId === initialLocationId && data.localDate === target.localDate &&
+        data.entries.some((entry) => entry.id === target.bookingId)) {
+      openTimelineBooking(target.bookingId);
+    } else {
+      visitNotice = "Запись больше не отображается за выбранный день или филиал. Проверьте календарь.";
     }
   }
 
@@ -162,6 +205,8 @@
 
   onMount(() => {
     mounted = true;
+    pendingVisit = initialVisit;
+    onVisitConsumed();
     showTimeline = window.matchMedia("(min-width: 901px)").matches;
     const timer = window.setTimeout(expire, Math.max(0, session.expiresAtUnixSeconds * 1000 - Date.now()));
     void load();
@@ -201,6 +246,7 @@
       </div>
     </div>
   {/if}
+  {#if visitNotice}<p role="status" class="owner-form-note">{visitNotice}</p>{/if}
   {#if lockedBookingId}
     <p class="owner-form-note" role="status">Дождитесь результата операции или повторите исходный запрос в карточке записи. Смена периода и обновление временно недоступны.</p>
   {/if}
@@ -212,17 +258,17 @@
     <div class="empty-mini"><strong>Нет филиалов с часовым поясом</strong></div>
   {:else if data}
     <p>Часовой пояс: {data.timeZone}. Записей: {data.entries.length}.</p>
-    {#if !data.entries.length}
-      <div class="empty-mini"><strong>За выбранный период записей нет</strong><p>Это не означает, что всё время доступно для бронирования.</p></div>
-    {:else}
-      {#if data.days === 1 && data.rangeStartAt && data.rangeEndAt}
+    {#if data.days === 1 && data.rangeStartAt && data.rangeEndAt && (data.entries.length || publishedShifts.length)}
         <Button type="button" variant="outline" class="owner-timeline-toggle" aria-expanded={showTimeline} onclick={() => { showTimeline = !showTimeline; }}>
           {showTimeline ? "Скрыть сетку" : "Показать сетку"}
         </Button>
         {#if showTimeline}
-          <OwnerCalendarTimeline {data} onOpen={openTimelineBooking} />
+          <OwnerCalendarTimeline {data} {publishedShifts} {shiftStaffNames} onOpen={openTimelineBooking} />
         {/if}
       {/if}
+    {#if !data.entries.length}
+      <div class="empty-mini"><strong>За выбранный период записей нет</strong><p>Это не означает, что всё время доступно для бронирования.</p></div>
+    {:else}
       <div class="list-items owner-calendar-groups" aria-label="Записи за выбранный период">
         {#each groups as group (group.id)}
           <section class="owner-calendar-group">
@@ -248,6 +294,20 @@
           </section>
         {/each}
       </div>
+    {/if}
+    {#if data.rangeStartAt && data.rangeEndAt}
+      <Button type="button" variant="outline" aria-expanded={showShifts} onclick={toggleShifts} disabled={expired}>
+        {showShifts ? "Скрыть рабочие смены" : "Показать рабочие смены"}
+      </Button>
+      {#if showShifts}
+        {#await import("./OwnerCalendarShifts.svelte")}
+          <OwnerReadPlaceholder label="Загружаем раздел смен…" />
+        {:then module}
+          <svelte:component this={module.default} {session} {reads} {data} onSnapshot={receiveShifts} />
+        {:catch}
+          <p role="alert">Не удалось открыть раздел смен. Сверните и откройте его повторно.</p>
+        {/await}
+      {/if}
     {/if}
     <p class="owner-form-note">Стоимость сохранена при бронировании. Названия услуг и мастеров — из текущего справочника.</p>
   {/if}

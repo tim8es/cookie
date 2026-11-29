@@ -284,8 +284,12 @@
     }
   }
 
+  $: detailClock = detail ? new Intl.DateTimeFormat("ru-RU", {
+    timeZone: detail.timeZone, dateStyle: "short", timeStyle: "short",
+  }) : null;
+
   function format(value: string, zone: string): string {
-    return new Intl.DateTimeFormat("ru-RU", { timeZone: zone, dateStyle: "short", timeStyle: "short" }).format(new Date(value));
+    return (detailClock ?? new Intl.DateTimeFormat("ru-RU", { timeZone: zone, dateStyle: "short", timeStyle: "short" })).format(new Date(value));
   }
 </script>
 
@@ -300,7 +304,12 @@
       <p role="alert">{error}</p>
       <Button type="button" variant="outline" onclick={() => void load()} {disabled}>Повторить</Button>
     {:else if detail}
-      <div aria-label="Детали записи">
+      <div class="owner-visit-card" aria-label="Детали записи">
+        <header class="owner-visit-heading">
+          <span class="status-pill">{statusNames[detail.status]}</span>
+          <h4>{detail.serviceName}</h4>
+          <strong>{price.format(Number(detail.priceKopecks) / 100)}</strong>
+        </header>
         <dl>
           <dt>Номер записи</dt><dd>{detail.id}</dd>
           <dt>Статус</dt><dd>{statusNames[detail.status]}</dd>
