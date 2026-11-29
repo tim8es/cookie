@@ -7,23 +7,27 @@
   import OwnerReadPlaceholder from "./OwnerReadPlaceholder.svelte";
   import OwnerBookingDetail from "./OwnerBookingDetail.svelte";
   import OwnerCalendarTimeline from "./OwnerCalendarTimeline.svelte";
+  import OwnerCalendarMonthView from "./OwnerCalendarMonth.svelte";
   import type { PublishedShift } from "../staging-shift-publication-api";
   import { Button } from "../components/ui/button/index.js";
   import { Input } from "../components/ui/input/index.js";
   import type { VerifiedOwnerSession } from "../owner-auth";
   import { LocationApiFailure, type RealLocation } from "../locations-api";
-  import { CalendarReadError, type CalendarDays, type CalendarStatus, type OwnerCalendar, type OwnerCalendarVisitTarget } from "../owner-calendar-api";
+  import { CalendarReadError, type CalendarDays, type CalendarStatus, type OwnerCalendar, type OwnerCalendarVisitTarget, type OwnerCalendarMonth, readOwnerCalendarMonth, isCalendarMonth } from "../owner-calendar-api";
 
   export let session: VerifiedOwnerSession;
   export let reads: OwnerReads;
   export let initialLocationId = "";
   export let initialVisit: OwnerCalendarVisitTarget | undefined = undefined;
   export let onVisitConsumed: () => void = () => {};
+  export let onOperationLock: (locked: boolean) => void = () => {};
 
   let branches: Pick<RealLocation, "id" | "displayName" | "timeZone">[] = [];
   let branchId = "";
   let date = "";
   let days: CalendarDays = 1;
+  let monthMode = false;
+  let monthData: OwnerCalendarMonth | null = null;
   let data: OwnerCalendar | null = null;
   let loading = true;
   let error = "";
@@ -36,6 +40,7 @@
   let pendingVisit: OwnerCalendarVisitTarget | undefined;
   let visitNotice = "";
   let showShifts = false;
+  let showAvailability = false;
   let publishedShifts: PublishedShift[] = [];
   let shiftStaffNames: ReadonlyMap<string, string> = new Map();
 
@@ -58,11 +63,16 @@
   function tryLock(id: string): boolean {
     if (!mounted || loading || expired || (lockedBookingId && lockedBookingId !== id)) return false;
     lockedBookingId = id;
+    onOperationLock(true);
+    showAvailability = false;
     return true;
   }
 
   function releaseLock(id: string): void {
-    if (lockedBookingId === id) lockedBookingId = "";
+    if (lockedBookingId === id) {
+      lockedBookingId = "";
+      onOperationLock(false);
+    }
   }
 
   function openTimelineBooking(id: string): void {
@@ -108,9 +118,11 @@
   function expire(): void {
     expired = true;
     showShifts = false;
+    showAvailability = false;
     clearShiftOverlay();
     requestNumber++;
     data = null;
+    monthData = null;
     branches = [];
     loading = false;
     error = "Срок сеанса истёк. Войдите заново.";
@@ -125,8 +137,10 @@
     if (fromNavigation) { pendingVisit = undefined; visitNotice = ""; }
     const current = ++requestNumber;
     showShifts = false;
+    showAvailability = false;
     clearShiftOverlay();
     data = null;
+    monthData = null;
     loading = true;
     error = "";
     try {
@@ -142,17 +156,22 @@
         if (pendingVisit && initial?.id === initialLocationId) date = pendingVisit.localDate;
       }
       if (!branchId) { pendingVisit = undefined; return; }
-      const calendar = reads.calendar(branchId, date, days);
       if (fromNavigation) {
         // Coalesce rapid date changes before sending a new database read.
         await new Promise<void>((resolve) => window.setTimeout(resolve, 120));
         if (requestNumber !== current) return;
       }
-      const result = await calendar.load();
-      if (requestNumber === current) data = result;
+      if (monthMode) {
+        const result = await readOwnerCalendarMonth(session, branchId, date.slice(0, 7), reads.fetch);
+        if (requestNumber === current) monthData = result;
+      } else {
+        const result = await reads.calendar(branchId, date, days).load();
+        if (requestNumber === current) data = result;
+      }
     } catch (reason) {
       if (requestNumber === current) {
         data = null;
+        monthData = null;
         error = describe(reason);
       }
     } finally {
@@ -188,9 +207,25 @@
 
   function move(delta: number): void {
     if (lockedBookingId) return;
+    if (monthMode) {
+      const next = new Date(date.slice(0, 7) + "-01T00:00:00Z");
+      if (!Number.isFinite(next.getTime())) return;
+      next.setUTCMonth(next.getUTCMonth() + delta);
+      const month = next.toISOString().slice(0, 7);
+      if (isCalendarMonth(month)) { date = month + "-01"; void load(true); }
+      return;
+    }
     const next = new Date(Date.parse(date + "T00:00:00Z") + delta * days * 86400000);
     if (!Number.isFinite(next.getTime())) return;
     date = next.toISOString().slice(0, 10);
+    void load(true);
+  }
+
+  function openMonthDay(value: string): void {
+    if (lockedBookingId || loading || expired || !monthData?.days.some(day => day.localDate === value) || value > "2099-12-24") return;
+    date = value;
+    monthMode = false;
+    days = 1;
     void load(true);
   }
 
@@ -212,6 +247,7 @@
     void load();
     return () => {
       mounted = false;
+      onOperationLock(false);
       window.clearTimeout(timer);
       requestNumber++;
     };
@@ -232,12 +268,19 @@
           {#each branches as branch (branch.id)}<option value={branch.id}>{branch.displayName}</option>{/each}
         </select>
       </label>
+      {#if monthMode}
+        <label class="field">Месяц
+          <Input type="month" value={date.slice(0, 7)} min="2000-01" max="2099-12" onchange={(event) => { if (!lockedBookingId && isCalendarMonth(event.currentTarget.value)) { date = event.currentTarget.value + "-01"; void load(true); } }} disabled={expired || !!lockedBookingId} required />
+        </label>
+      {:else}
       <label class="field">Начало периода
         <Input type="date" value={date} min="2000-01-01" max="2099-12-24" onchange={(event) => { if (!lockedBookingId) { date = event.currentTarget.value; void load(true); } }} disabled={expired || !!lockedBookingId} required />
       </label>
+      {/if}
       <div class="segmented" role="group" aria-label="Период календаря">
-        <Button type="button" variant={days === 1 ? "default" : "outline"} aria-pressed={days === 1} onclick={() => { if (!lockedBookingId) { days = 1; void load(true); } }} disabled={expired || !!lockedBookingId}>День</Button>
-        <Button type="button" variant={days === 7 ? "default" : "outline"} aria-pressed={days === 7} onclick={() => { if (!lockedBookingId) { days = 7; void load(true); } }} disabled={expired || !!lockedBookingId}>Неделя</Button>
+        <Button type="button" variant={!monthMode && days === 1 ? "default" : "outline"} aria-pressed={!monthMode && days === 1} onclick={() => { if (!lockedBookingId) { monthMode = false; days = 1; void load(true); } }} disabled={expired || !!lockedBookingId}>День</Button>
+        <Button type="button" variant={!monthMode && days === 7 ? "default" : "outline"} aria-pressed={!monthMode && days === 7} onclick={() => { if (!lockedBookingId) { monthMode = false; days = 7; void load(true); } }} disabled={expired || !!lockedBookingId}>Неделя</Button>
+        <Button type="button" variant={monthMode ? "default" : "outline"} aria-pressed={monthMode} onclick={() => { if (!lockedBookingId) { monthMode = true; void load(true); } }} disabled={expired || !!lockedBookingId}>Месяц</Button>
       </div>
       <div class="calendar-move" role="group" aria-label="Навигация по датам">
         <Button type="button" variant="outline" aria-label="Предыдущий период" onclick={() => move(-1)} disabled={expired || !!lockedBookingId}>Назад</Button>
@@ -256,6 +299,8 @@
     <div class="alert-error" role="alert"><p>{error}</p></div>
   {:else if !branches.length}
     <div class="empty-mini"><strong>Нет филиалов с часовым поясом</strong></div>
+  {:else if monthData}
+    <OwnerCalendarMonthView data={monthData} onDay={openMonthDay} />
   {:else if data}
     <p>Часовой пояс: {data.timeZone}. Записей: {data.entries.length}.</p>
     {#if data.days === 1 && data.rangeStartAt && data.rangeEndAt && (data.entries.length || publishedShifts.length)}
@@ -306,6 +351,21 @@
           <svelte:component this={module.default} {session} {reads} {data} onSnapshot={receiveShifts} />
         {:catch}
           <p role="alert">Не удалось открыть раздел смен. Сверните и откройте его повторно.</p>
+        {/await}
+      {/if}
+    {/if}
+    {#if data.days === 1}
+      <Button type="button" variant="outline" aria-expanded={showAvailability} disabled={expired || !!lockedBookingId}
+        onclick={() => { if (!lockedBookingId) showAvailability = !showAvailability; }}>
+        {showAvailability ? "Скрыть доступные интервалы" : "Проверить доступные интервалы"}
+      </Button>
+      {#if showAvailability}
+        {#await import("./OwnerCalendarAvailability.svelte")}
+          <OwnerReadPlaceholder label="Загружаем раздел доступности…" />
+        {:then module}
+          <svelte:component this={module.default} {session} {reads} {data} locations={branches} />
+        {:catch}
+          <p role="alert">Не удалось открыть раздел доступности. Сверните и откройте его повторно.</p>
         {/await}
       {/if}
     {/if}

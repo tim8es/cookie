@@ -315,6 +315,14 @@
 }
 
 
+/* Owner month summary: lightweight civil-date navigation, no slot inference. */
+.owner-month-calendar { min-width: 0; max-width: 100%; }
+.owner-month-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 4px; }
+.owner-month-weekday { text-align: center; font-size: 12px; color: var(--muted-foreground); }
+.owner-month-grid .owner-month-day[data-slot=button] { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; min-height: 56px; height: auto; padding: 4px 2px; gap: 3px; white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.owner-month-day span { font-size: 11px; color: var(--muted-foreground); max-width: 100%; }
+@media (min-width: 768px) { .owner-month-grid .owner-month-day[data-slot=button] { min-height: 76px; align-items: flex-start; padding: 10px; } }
+
 /* RC9.4 published shift panel: separately authorized, loaded on demand. */
 .owner-calendar-shifts { min-width: 0; max-width: 100%; overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: var(--cookie-radius-panel); padding: 12px; margin-block: 12px; }
 .owner-calendar-shifts h3 { font-size: 15px; margin: 0 0 8px; }

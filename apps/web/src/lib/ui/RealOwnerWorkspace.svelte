@@ -17,6 +17,7 @@
   export let screen: Screen;
   export let onNavigate: (next: Screen) => void;
   export let onAccessDenied: (session: VerifiedOwnerSession) => void;
+  export let onOperationLock: (session: VerifiedOwnerSession, locked: boolean) => void = () => {};
 
   let overviewCalendarLocation = "";
   let overviewVisit: OwnerCalendarVisitTarget | undefined;
@@ -44,7 +45,7 @@
 {:else if screen === "locations"}
   <RealOwnerLocationsPage {session} {reads} />
 {:else if screen === "calendar"}
-  <RealOwnerCalendarPage {session} {reads} initialLocationId={overviewCalendarLocation} initialVisit={overviewVisit} onVisitConsumed={() => { overviewVisit = undefined; }} />
+  <RealOwnerCalendarPage {session} {reads} initialLocationId={overviewCalendarLocation} initialVisit={overviewVisit} onVisitConsumed={() => { overviewVisit = undefined; }} onOperationLock={(locked) => onOperationLock(currentSession, locked)} />
 {:else if screen === "schedule"}
   {#await import("./RealOwnerSchedulePage.svelte")}
     <PageHeader title="Расписание" organization={session.organizationName} />
