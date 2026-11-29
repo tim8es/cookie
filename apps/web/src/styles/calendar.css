@@ -315,6 +315,11 @@
 }
 
 
+/* RC9.4 published shift panel: separately authorized, loaded on demand. */
+.owner-calendar-shifts { min-width: 0; max-width: 100%; overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: var(--cookie-radius-panel); padding: 12px; margin-block: 12px; }
+.owner-calendar-shifts h3 { font-size: 15px; margin: 0 0 8px; }
+.owner-calendar-shifts [data-component=ScheduleRow] { min-width: 0; max-width: 100%; }
+
 /* RC9.4 protected visit details. Keep long identifiers and action controls within the card. */
 .owner-visit-card { min-width: 0; max-width: 100%; margin-block: 10px; overflow-wrap: anywhere; }
 .owner-visit-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 8px; border-bottom: 1px solid var(--border); }
