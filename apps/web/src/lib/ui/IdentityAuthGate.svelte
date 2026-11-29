@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { Button } from "../components/ui/button/index.js";
   import { Input } from "../components/ui/input/index.js";
   import { Label } from "../components/ui/label/index.js";
@@ -94,6 +94,9 @@
   let notice = authNotice;
   $: if (authNotice) notice = authNotice;
   let emailLinkRequested = false;
+  let authRoot: HTMLElement | undefined;
+  let headingKey = "";
+  let active = false;
   let stopIdentityExpiry: (() => void) | null = null;
   let stopBrowserWatch: (() => void) | null = null;
   let workspaceRetry: {
@@ -112,6 +115,47 @@
     organization.roleTypes.includes("client") &&
     (!customerSurface || !customerTenantId || organization.tenantId === customerTenantId),
   );
+
+  // Build the expensive IANA option list only when the actual setup form
+  // is needed. Ordinary login, customer and existing organization paths skip it.
+  $: if (identitySession && role === "business" && accountLoaded && !ownerOrganizations.length && !timeZoneOptions.length) {
+    prepareTimeZones();
+  }
+  $: focusAuthHeading(page, role, !!identitySession, !!emailLinkToken, signingOut);
+
+  function focusAuthHeading(currentPage: Page, currentRole: Role | null, verified: boolean, linking: boolean, leaving: boolean): void {
+    const key = [currentPage, currentRole, verified, linking, leaving].join(":");
+    if (key === headingKey) return;
+    const previous = headingKey;
+    headingKey = key;
+    if (!active || !previous) return;
+    void tick().then(() => {
+      if (!active || headingKey !== key) return;
+      const heading = verified && currentRole && !linking && !leaving
+        ? authRoot?.querySelector<HTMLElement>(".identity-auth-section:not(.identity-provider-section) h2")
+        : authRoot?.querySelector<HTMLElement>("#identity-auth-title");
+      heading?.focus();
+    });
+  }
+
+  function setPage(next: Page): void {
+    if (busy || signingOut) return;
+    page = next;
+    error = "";
+    notice = "";
+  }
+
+  function resetRole(): void {
+    if (busy || signingOut) return;
+    role = null;
+    if (!identitySession) setPage("choose-role");
+  }
+
+  function chooseLoginRole(next: Role): void {
+    if (busy || signingOut) return;
+    role = next;
+    setPage("login");
+  }
 
   function clearUrlSecret(): void {
     const current = new URL(window.location.href);
@@ -292,7 +336,7 @@
     }
   }
 
-  onMount(() => {
+  function prepareTimeZones(): void {
     const browserTimeZone =
       Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     const supportedTimeZones =
@@ -303,7 +347,11 @@
       ...new Set([browserTimeZone, "UTC", ...supportedTimeZones]),
     ]
       .map((id) => ({ id, utcOffset: utcOffsetLabel(id) }));
-    if (!timeZone) timeZone = browserTimeZone;
+  }
+
+  onMount(() => {
+    active = true;
+    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     const url = new URL(window.location.href);
     const hash = new URLSearchParams(url.hash.slice(1));
     void discoverAuthMethods()
@@ -338,6 +386,7 @@
     }
 
     return () => {
+      active = false;
       stopIdentityExpiry?.();
       stopBrowserWatch?.();
       stopIdentityExpiry = null;
@@ -345,6 +394,7 @@
   });
 
   async function submitEmailLogin(): Promise<void> {
+    if (busy || signingOut) return;
     busy = true;
     error = "";
     try {
@@ -359,6 +409,7 @@
   }
 
   async function submitRegistrationRequest(): Promise<void> {
+    if (busy || signingOut) return;
     busy = true;
     error = "";
     try {
@@ -373,6 +424,7 @@
   }
 
   async function submitRegistration(): Promise<void> {
+    if (busy || signingOut) return;
     if ([...newPassword].length < 15) {
       error = "Пароль должен содержать не менее 15 символов.";
       return;
@@ -394,6 +446,7 @@
   }
 
   async function submitRecoveryRequest(): Promise<void> {
+    if (busy || signingOut) return;
     busy = true;
     error = "";
     try {
@@ -407,6 +460,7 @@
   }
 
   async function submitPasswordRecovery(): Promise<void> {
+    if (busy || signingOut) return;
     if ([...newPassword].length < 15) {
       error = "Пароль должен содержать не менее 15 символов.";
       return;
@@ -428,6 +482,7 @@
   }
 
   async function telegramLogin(intent: "login" | "register"): Promise<void> {
+    if (busy || signingOut) return;
     busy = true;
     error = "";
     try {
@@ -454,6 +509,7 @@
   }
 
   async function telegramWebLogin(intent: "login" | "register"): Promise<void> {
+    if (busy || signingOut) return;
     busy = true;
     error = "";
     try {
@@ -466,6 +522,7 @@
   }
 
   async function requestEmailLink(): Promise<void> {
+    if (busy || signingOut) return;
     if (!identitySession) return;
     busy = true;
     error = "";
@@ -482,6 +539,7 @@
   }
 
   async function completeEmailLink(): Promise<void> {
+    if (busy || signingOut) return;
     const current = identitySession;
     if (!current) return;
     if ([...emailLinkPassword].length < 15) {
@@ -507,6 +565,7 @@
   }
 
   async function linkTelegramMiniAppNow(): Promise<void> {
+    if (busy || signingOut) return;
     const current = identitySession;
     if (!current) return;
     busy = true;
@@ -526,6 +585,7 @@
   }
 
   async function linkTelegramWeb(): Promise<void> {
+    if (busy || signingOut) return;
     if (!identitySession) return;
     busy = true;
     error = "";
@@ -539,8 +599,9 @@
   }
 
   async function createWorkspace(): Promise<void> {
+    if (busy || signingOut) return;
     const current = identitySession;
-    if (!current) return;
+    if (!current || !accountLoaded || role !== "business") return;
     if (!workspaceRetry) {
       workspaceRetry = {
         key: crypto.randomUUID(),
@@ -572,7 +633,8 @@
   }
 
   async function enterOrganization(organization: IdentityOrganization): Promise<void> {
-    if (!identitySession) return;
+    if (busy || signingOut) return;
+    if (!identitySession || !accountLoaded || role !== "business") return;
     if (!organization.roleTypes.includes("owner") && !organization.roleTypes.includes("admin")) {
       error = "Для кабинета бизнеса нужны права владельца или администратора.";
       return;
@@ -665,6 +727,7 @@
   }
 
   function chooseRole(value: Role): void {
+    if (busy || signingOut) return;
     role = value;
     error = "";
     notice = "";
@@ -672,28 +735,26 @@
   }
 
   function beginRegistration(): void {
-    page = "register";
-    error = "";
-    notice = "";
+    setPage("register");
   }
 </script>
 
-<section class="identity-auth-page" aria-labelledby="identity-auth-title">
+<section bind:this={authRoot} class="identity-auth-page" aria-labelledby="identity-auth-title">
   <div class="identity-auth-card">
     <span class="identity-auth-overline">kuki / ПРОВЕРЕННЫЙ ВХОД</span>
     {#if signingOut}
-      <h1 id="identity-auth-title">Завершаем сеанс</h1>
+      <h1 id="identity-auth-title" tabindex="-1">Завершаем сеанс</h1>
       <p role="status">Ожидаем подтверждение выхода от сервера.</p>
     {:else if identitySession && emailLinkToken}
-      <h1 id="identity-auth-title">Подключить email</h1>
+      <h1 id="identity-auth-title" tabindex="-1">Подключить email</h1>
       <p>Введите пароль для нового email. Подтверждение завершится только для этой же учётной записи.</p>
       <form class="identity-auth-fields" onsubmit={(event) => { event.preventDefault(); void completeEmailLink(); }}>
         <Label for="linked-email-password">Пароль для email</Label>
-        <Input id="linked-email-password" type="password" autocomplete="new-password" bind:value={emailLinkPassword} minlength={15} maxlength={1024} required />
+        <Input id="linked-email-password" type="password" autocomplete="new-password" bind:value={emailLinkPassword} minlength={15} maxlength={1024} disabled={busy} required />
         <Button type="submit" disabled={busy}>{busy ? "Подключаем…" : "Подтвердить email"}</Button>
       </form>
     {:else if identitySession}
-      <h1 id="identity-auth-title">Настройте kuki</h1>
+      <h1 id="identity-auth-title" tabindex="-1">Настройте kuki</h1>
       <p>Одна учётная запись может использоваться для кабинета бизнеса или клиентской записи. Выберите нужный сценарий.</p>
 
       {#if !role}
@@ -705,8 +766,8 @@
       {:else if role === "business"}
         <div class="identity-auth-section">
           <div class="identity-auth-section-head">
-            <div><span>БИЗНЕС</span><h2>Кабинет организации</h2></div>
-            {#if !customerSurface}<Button variant="ghost" onclick={() => role = null}>Сменить сценарий</Button>{/if}
+            <div><span>БИЗНЕС</span><h2 tabindex="-1">Кабинет организации</h2></div>
+            {#if !customerSurface}<Button variant="ghost" disabled={busy} onclick={resetRole}>Сменить сценарий</Button>{/if}
           </div>
           {#if accountLoading}
             <p role="status">Проверяем организации…</p>
@@ -742,8 +803,8 @@
       {:else}
         <div class="identity-auth-section">
           <div class="identity-auth-section-head">
-            <div><span>КЛИЕНТСКИЙ СЦЕНАРИЙ / STAGING</span><h2>Клиентская запись</h2></div>
-            {#if !customerSurface}<Button variant="ghost" onclick={() => role = null}>Сменить сценарий</Button>{/if}
+            <div><span>КЛИЕНТСКИЙ СЦЕНАРИЙ / STAGING</span><h2 tabindex="-1">Клиентская запись</h2></div>
+            {#if !customerSurface}<Button variant="ghost" disabled={busy} onclick={resetRole}>Сменить сценарий</Button>{/if}
           </div>
           {#if accountLoading}
             <p role="status">Проверяем организации…</p>
@@ -791,7 +852,7 @@
           {#if methods?.email && !providers.email}
             <form class="identity-auth-fields identity-link-email" onsubmit={(event) => { event.preventDefault(); void requestEmailLink(); }}>
               <Label for="link-email-address">Добавить email</Label>
-              <Input id="link-email-address" type="email" autocomplete="email" bind:value={linkEmail} maxlength={254} required />
+              <Input id="link-email-address" type="email" autocomplete="email" bind:value={linkEmail} maxlength={254} disabled={busy} required />
               <Button variant="outline" type="submit" disabled={busy}>{busy ? "Отправляем…" : "Отправить ссылку подтверждения"}</Button>
               {#if emailLinkRequested}<p role="status">Откройте ссылку из письма в этом браузере и войдите в эту учётную запись.</p>{/if}
             </form>
@@ -803,54 +864,54 @@
       </div>
       <Button variant="ghost" disabled={busy} onclick={() => void signOutIdentity()}>Выйти из учётной записи</Button>
     {:else if page === "choose-role"}
-      <h1 id="identity-auth-title">Кто вы?</h1>
+      <h1 id="identity-auth-title" tabindex="-1">Кто вы?</h1>
       <p>Выберите сценарий. Доступные способы входа задаются настройками сервера; после входа можно привязать другой включённый способ.</p>
       <div class="identity-role-options" aria-label="Тип учётной записи">
-        <Button variant="outline" disabled={busy} onclick={() => { role = "business"; page = "login"; }}>Я представляю бизнес</Button>
-        <Button variant="outline" disabled={busy || !methods?.stagingCustomerEnrollment} onclick={() => { role = "customer"; page = "login"; }}>Я клиент</Button>
+        <Button variant="outline" disabled={busy} onclick={() => chooseLoginRole("business")}>Я представляю бизнес</Button>
+        <Button variant="outline" disabled={busy || !methods?.stagingCustomerEnrollment} onclick={() => chooseLoginRole("customer")}>Я клиент</Button>
       </div>
       {#if !methodsLoading && !methods?.stagingCustomerEnrollment}<p>Клиентская регистрация доступна на приватной тестовой странице опубликованной организации.</p>{/if}
     {:else if page === "registration-complete"}
-      <h1 id="identity-auth-title">Завершите регистрацию</h1>
+      <h1 id="identity-auth-title" tabindex="-1">Завершите регистрацию</h1>
       <p>Создайте пароль не короче 15 символов. Ссылка действует ограниченное время и используется один раз.</p>
       <form class="identity-auth-fields" onsubmit={(event) => { event.preventDefault(); void submitRegistration(); }}>
         <Label for="registration-password">Новый пароль</Label>
-        <Input id="registration-password" type="password" autocomplete="new-password" bind:value={newPassword} minlength={15} maxlength={1024} required />
+        <Input id="registration-password" type="password" autocomplete="new-password" bind:value={newPassword} minlength={15} maxlength={1024} disabled={busy} required />
         <Button type="submit" disabled={busy || !registrationToken}>{busy ? "Проверяем…" : "Создать учётную запись"}</Button>
       </form>
     {:else if page === "recovery-complete"}
-      <h1 id="identity-auth-title">Задайте новый пароль</h1>
+      <h1 id="identity-auth-title" tabindex="-1">Задайте новый пароль</h1>
       <p>Введите пароль не короче 15 символов. После смены прежние сессии будут отозваны.</p>
       <form class="identity-auth-fields" onsubmit={(event) => { event.preventDefault(); void submitPasswordRecovery(); }}>
         <Label for="recovery-password">Новый пароль</Label>
-        <Input id="recovery-password" type="password" autocomplete="new-password" bind:value={newPassword} minlength={15} maxlength={1024} required />
+        <Input id="recovery-password" type="password" autocomplete="new-password" bind:value={newPassword} minlength={15} maxlength={1024} disabled={busy} required />
         <Button type="submit" disabled={busy || !recoveryToken}>{busy ? "Сохраняем…" : "Изменить пароль"}</Button>
       </form>
     {:else if page === "recovery-request"}
-      <h1 id="identity-auth-title">Восстановление пароля</h1>
+      <h1 id="identity-auth-title" tabindex="-1">Восстановление пароля</h1>
       <p>Если для адреса есть учётная запись, мы отправим письмо со ссылкой для смены пароля.</p>
       <form class="identity-auth-fields" onsubmit={(event) => { event.preventDefault(); void submitRecoveryRequest(); }}>
         <Label for="recovery-email">Email</Label>
-        <Input id="recovery-email" type="email" autocomplete="email" bind:value={email} maxlength={254} required />
+        <Input id="recovery-email" type="email" autocomplete="email" bind:value={email} maxlength={254} disabled={busy} required />
         <Button type="submit" disabled={busy || !methods?.email}>{busy ? "Отправляем…" : "Отправить ссылку"}</Button>
       </form>
-      <Button variant="ghost" onclick={() => page = "login"}>Вернуться ко входу</Button>
+      <Button variant="ghost" disabled={busy} onclick={() => setPage("login")}>Вернуться ко входу</Button>
     {:else if page === "email-sent"}
-      <h1 id="identity-auth-title">Проверьте почту</h1>
+      <h1 id="identity-auth-title" tabindex="-1">Проверьте почту</h1>
       <p>{notice}</p>
-      <Button variant="outline" onclick={() => page = "login"}>Перейти ко входу</Button>
+      <Button variant="outline" disabled={busy} onclick={() => setPage("login")}>Перейти ко входу</Button>
     {:else}
-      <h1 id="identity-auth-title">{page === "register" ? "Создать учётную запись" : role === "customer" ? "Вход клиента" : "Вход в kuki"}</h1>
+      <h1 id="identity-auth-title" tabindex="-1">{page === "register" ? "Создать учётную запись" : role === "customer" ? "Вход клиента" : "Вход в kuki"}</h1>
       {#if methodsLoading}
         <p role="status">Проверяем доступные способы входа…</p>
       {:else if methods}
         {#if methods.email}
           <form class="identity-auth-fields" onsubmit={(event) => { event.preventDefault(); page === "register" ? void submitRegistrationRequest() : void submitEmailLogin(); }}>
             <Label for="identity-email">Email</Label>
-            <Input id="identity-email" type="email" autocomplete="email" bind:value={email} maxlength={254} required />
+            <Input id="identity-email" type="email" autocomplete="email" bind:value={email} maxlength={254} disabled={busy} required />
             {#if page === "login"}
               <Label for="identity-password">Пароль</Label>
-              <Input id="identity-password" type="password" autocomplete="current-password" bind:value={password} maxlength={1024} required />
+              <Input id="identity-password" type="password" autocomplete="current-password" bind:value={password} maxlength={1024} disabled={busy} required />
             {/if}
             <Button type="submit" disabled={busy}>{busy ? "Подождите…" : page === "register" ? "Отправить письмо для регистрации" : "Войти по email"}</Button>
           </form>
@@ -867,12 +928,12 @@
         {/if}
       {/if}
       {#if page === "register"}
-        <Button variant="ghost" onclick={() => page = "login"}>Уже есть учётная запись? Войти</Button>
+        <Button variant="ghost" disabled={busy} onclick={() => setPage("login")}>Уже есть учётная запись? Войти</Button>
       {:else}
-        <Button variant="ghost" onclick={beginRegistration}>Создать учётную запись</Button>
-        {#if methods?.email}<Button variant="ghost" onclick={() => page = "recovery-request"}>Забыли пароль?</Button>{/if}
+        <Button variant="ghost" disabled={busy} onclick={beginRegistration}>Создать учётную запись</Button>
+        {#if methods?.email}<Button variant="ghost" disabled={busy} onclick={() => setPage("recovery-request")}>Забыли пароль?</Button>{/if}
       {/if}
-      {#if !customerSurface}<Button variant="ghost" onclick={() => { page = "choose-role"; role = null; }}>Назад к выбору сценария</Button>{/if}
+      {#if !customerSurface}<Button variant="ghost" disabled={busy} onclick={resetRole}>Назад к выбору сценария</Button>{/if}
     {/if}
 
     {#if error}<p class="identity-auth-error" role="alert">{error}</p>{/if}
