@@ -349,17 +349,14 @@ export async function readOwnerCalendarMonth(
   const root = "/v1/organizations/" + session.tenantId;
   let response: Response;
   try {
-    response = await fetcher(
-      root + "/owner-calendar-month?" + query,
-      {
-        method: "GET",
-        credentials: "omit",
-        cache: "no-store",
-        redirect: "error",
-        referrerPolicy: "no-referrer",
-        headers: { authorization: "Bearer " + session.accessToken },
-      },
-    );
+    response = await fetcher(root + "/owner-calendar-month?" + query, {
+      method: "GET",
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "error",
+      referrerPolicy: "no-referrer",
+      headers: { authorization: "Bearer " + session.accessToken },
+    });
   } catch {
     throw new CalendarReadError("unavailable");
   }
