@@ -53,6 +53,13 @@
   }
   $: mutationPending = cancellationBusy || moveBusy || !!pending || !!moveBookingId || !!movePending;
   $: filterLocked = busy || mutationPending;
+  $: manualRefreshLocked = busy || cancellationBusy || moveBusy || (!!pending && !uncertain) || (!!moveBookingId && !moveUncertain);
+  function refreshFromControl(): void {
+    // Keep the prepared operation intact. Internal post-command refreshes
+    // and an explicit read of an uncertain result must remain available.
+    if (busy || cancellationBusy || moveBusy || (pending && !uncertain) || (moveBookingId && !moveUncertain)) return;
+    void refresh();
+  }
   export function hasPendingMutation(): boolean {
     return cancellationBusy || moveBusy || !!pending || !!moveBookingId || !!movePending;
   }
@@ -117,7 +124,7 @@
         return;
       }
       moveSlotsError = reason instanceof CustomerRescheduleError && reason.reason === "conflict"
-        ? "Запись или расписание больше недоступны для переноса. Обновите записи."
+        ? "Запись или расписание больше недоступны для переноса. Прекратите подготовку переноса и обновите записи."
         : "Не удалось загрузить свободные интервалы. Повторите запрос.";
     } finally {
       if (mounted && version === moveGeneration) moveSlotsBusy = false;
@@ -294,13 +301,19 @@
     <div><span class="eyebrow">STAGING / ЛИЧНЫЙ КАБИНЕТ</span><h2 tabindex="-1" bind:this={historyHeading}>Мои записи</h2></div>
     <div class="history-header-actions">
       <Button type="button" disabled={filterLocked || !newBookingAvailable} onclick={onNewBooking}>Новая запись</Button>
-      <Button type="button" variant="outline" disabled={busy || cancellationBusy || moveBusy} onclick={() => void refresh()}>Обновить записи</Button>
+      <Button type="button" variant="outline" disabled={manualRefreshLocked} onclick={refreshFromControl}>Обновить записи</Button>
     </div>
   </div>
   {#if message}<p role="status">{message}</p>{/if}
   {#if creationUnresolved}<p role="status">Сначала подтвердите результат новой записи. Отмена и перенос временно недоступны.</p>{/if}
   {#if uncertain && pending}<Button type="button" disabled={cancellationBusy || busy} onclick={() => void confirmCancellation()}>Повторить запрос отмены</Button>{/if}
   {#if moveUncertain && movePending}<Button type="button" disabled={moveBusy || busy} onclick={() => void confirmMove()}>Повторить исходный перенос</Button>{/if}
+  {#if moveBookingId && !moveUncertain && !moveBusy}
+    <div class="history-draft-actions">
+      <p role="status">Сначала завершите или прекратите подготовку переноса, чтобы обновить список записей.</p>
+      <Button type="button" variant="outline" onclick={closeMove}>Отказаться от переноса</Button>
+    </div>
+  {/if}
   {#if busy}<p role="status">Загружаем ваши записи…</p>
   {:else if failed}<p role="alert" class="alert-error">Не удалось получить ваши записи. Обновите список или проверьте доступ.</p>
   {:else if data}
@@ -385,11 +398,9 @@
                     {#if !moveUncertain}
                       <p>Подтвердить перенос на {time(movePending.newStartAt, booking.timeZone)}? Услуга, мастер, филиал и исходная стоимость сохранятся.</p>
                       <Button type="button" disabled={moveBusy || busy} onclick={() => void confirmMove()}>Подтвердить перенос</Button>
-                      <Button type="button" variant="outline" disabled={moveBusy} onclick={closeMove}>Отмена</Button>
                     {/if}
                   {:else}
                     <Button type="button" disabled={moveBusy || busy || moveSlotsBusy || !moveSlotId} onclick={prepareMove}>Проверить новое время</Button>
-                    <Button type="button" variant="outline" disabled={moveBusy} onclick={closeMove}>Назад</Button>
                   {/if}
                 {:else}
                   <Button type="button" variant="outline" disabled={creationUnresolved || !!pending || cancellationBusy || !!moveBookingId || moveBusy} onclick={() => startMove(booking)}>Перенести запись</Button>
@@ -414,6 +425,8 @@
   .card-title { flex-wrap: wrap; }
   .history-header-actions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
   .history-header-actions :global(button) { min-width: 0; max-width: 100%; white-space: normal; height: auto; }
+  .history-draft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+  .history-draft-actions p { flex: 1 1 220px; margin: 0; overflow-wrap: anywhere; }
   .history-filters { display: grid; gap: 6px; margin-bottom: 12px; min-width: 0; }
   .history-filters p { margin: 0; }
   .customer-history { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
