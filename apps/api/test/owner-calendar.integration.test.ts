@@ -399,6 +399,7 @@ test(
         const formerOwner = await replay();
         assert.equal(formerOwner.statusCode, 403, formerOwner.body);
         assert.deepEqual(formerOwner.json(), { error: "forbidden" });
+        assert.equal((await read(monthUrl)).statusCode, 403);
       } finally {
         await pool.query(
           "UPDATE cookie_tenancy.organizations SET owner_identity_id=$2::uuid WHERE id=$1::uuid",
@@ -434,8 +435,10 @@ test(
         [tenant],
       );
       assert.equal((await read()).statusCode, 403);
+      assert.equal((await read(monthUrl)).statusCode, 403);
       await app.inject({ method: "POST", url: "/v1/auth/logout", headers });
       assert.equal((await read()).statusCode, 401);
+      assert.equal((await read(monthUrl)).statusCode, 401);
       assert.equal((await replay()).statusCode, 401);
     } finally {
       await replayApp.close();
