@@ -1337,6 +1337,23 @@ async function main() {
     await requireDom(cdp,"week reads persisted Booking","document.querySelector('[aria-label=\"Записи за выбранный период\"]')?.innerText.includes('Synthetic E2E Staff')");
     await requireDom(cdp,"seven local day groups without duplicate booking","document.querySelectorAll('.owner-calendar-group').length===7 && document.querySelectorAll('.owner-calendar-group [data-booking-id]').length===1");
     assert.ok(responses.some(r=>r.status===200&&r.path.endsWith("/owner-calendar")));
+    const monthReadsBefore=responses.filter(r=>r.path.endsWith("/owner-calendar-month")).length;
+    const dayReadsBefore=responses.filter(r=>r.path.endsWith("/owner-calendar")).length;
+    await button(cdp,"Месяц");
+    const monthCell=".owner-month-day[data-day="+JSON.stringify(date)+"]";
+    await requireDom(cdp,"month summary shows real booking count",
+      "document.querySelector("+JSON.stringify(monthCell)+")?.getAttribute('aria-label')?.endsWith('записей: 1') && !document.querySelector('.owner-booking-detail')");
+    assert.equal(responses.filter(r=>r.path.endsWith("/owner-calendar-month")).length,monthReadsBefore+1);
+    assert.equal(responses.filter(r=>r.path.endsWith("/owner-calendar")).length,dayReadsBefore);
+    for(const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+      await viewport(cdp,width,height);
+      await checkWidth(cdp,"real owner month "+width+"px");
+      await checkLabeledControls(cdp,"real owner month "+width+"px");
+    }
+    await evaluate(cdp,"document.querySelector("+JSON.stringify(monthCell)+").click()");
+    await requireDom(cdp,"month drilldown loads authorized day",
+      "document.querySelector('.owner-calendar input[type=date]')?.value==="+JSON.stringify(date)+" && !!document.querySelector('[data-booking-id="+JSON.stringify(bookingId)+"]') && !document.querySelector('.owner-month-calendar')");
+    assert.equal(responses.filter(r=>r.path.endsWith("/owner-calendar")).length,dayReadsBefore+1);
     await verifyOwnerBookingDetail(cdp, responses, {
       bookingId, duration: 50, buffer: 0, priceKopecks: "125050",
       status: "Подтверждена", tenantId: owner.tenantId, viewport, testLatePeriod: true,
