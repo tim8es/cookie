@@ -1,5 +1,12 @@
 <script lang="ts">
+  import { Plus } from "@lucide/svelte";
+  import ActionButton from "../components/rhythm/ActionButton.svelte";
+  import PageHeader from "../components/rhythm/PageHeader.svelte";
   import { onMount } from "svelte";
+  import RecordRow from "../components/rhythm/RecordRow.svelte";
+  import EmptyState from "../components/rhythm/EmptyState.svelte";
+  import EntityEditor from "../components/rhythm/EntityEditor.svelte";
+  import ThemeScope from "../components/rhythm/ThemeScope.svelte";
   import type { OwnerReads } from "../owner-reads";
   import OwnerReadPlaceholder from "./OwnerReadPlaceholder.svelte";
   import { Button } from "../components/ui/button/index.js";
@@ -17,6 +24,7 @@
   export let session: VerifiedOwnerSession;
   export let reads: OwnerReads;
 
+  let locationNameInput: HTMLInputElement | null = null;
   let locations: RealLocation[] = [];
   let loading = true;
   let loaded = false;
@@ -27,6 +35,10 @@
   let { displayName, timeZone } = emptyLocationDraft();
   let pendingKey = "";
   let uncertain = false;
+  let query = "";
+  $: normalizedQuery = query.trim().normalize("NFC").toLocaleLowerCase("ru-RU");
+  $: visibleLocations = locations.filter(location =>
+    (location.displayName + " " + (location.timeZone ?? "")).normalize("NFC").toLocaleLowerCase("ru-RU").includes(normalizedQuery));
 
   function description(reason: unknown): string {
     if (reason instanceof LocationApiFailure) {
@@ -122,13 +134,19 @@
   });
 </script>
 
-<div class="section-head">
-  <div>
-    <span class="eyebrow">kuki / ЗАЩИЩЁННЫЙ КАБИНЕТ</span>
-    <h1>Филиалы</h1>
-    <p>Адреса и графики добавляются отдельно. У каждого филиала свой реальный часовой пояс.</p>
-  </div>
-</div>
+<PageHeader title="Филиалы" organization={session.organizationName}
+  description="У каждого филиала свой часовой пояс. Адреса и графики добавляются отдельно.">
+  {#snippet secondaryActions()}
+    <ActionButton onclick={() => void refresh()} disabled={loading || saving}>Обновить</ActionButton>
+  {/snippet}
+  {#snippet primaryAction()}
+    {#if loaded && !uncertain}
+      <ActionButton tone="primary" onclick={() => locationNameInput?.focus()} disabled={loading || saving}>
+        <Plus size={17} aria-hidden="true" />Новый филиал
+      </ActionButton>
+    {/if}
+  {/snippet}
+</PageHeader>
 
 {#if readError}
   <div class="alert-error" role="alert">
@@ -148,43 +166,52 @@
 <div class="workspace-grid">
   <section class="card">
     <div class="card-title">
-      <div>
-        <span class="eyebrow">ОРГАНИЗАЦИЯ</span>
-        <h2>Сохранённые филиалы</h2>
-      </div>
-      <Button type="button" variant="outline" onclick={() => void refresh()} disabled={loading || saving}>
-        Обновить
-      </Button>
+      <h2>Сохранённые филиалы</h2>
+      {#if loaded && !loading}<span class="counter-pill">{locations.length}</span>{/if}
     </div>
-    {#if loading && !loaded}
-      <OwnerReadPlaceholder label="Загружаем филиалы с сервера…" />
-    {:else if loaded && locations.length === 0}
-      <div class="empty-mini">
-        <strong>Филиалов пока нет</strong>
-        <p>Добавьте первый филиал с часовой зоной.</p>
-      </div>
-    {:else if loaded}
-      <div class="list-items">
-        {#each locations as location (location.id)}
-          <div class="entity-row">
-            <div class="entity-text">
-              <strong>{location.displayName}</strong>
-              <small>{location.timeZone ?? "Часовой пояс не задан"}</small>
-            </div>
+    <ThemeScope>
+      {#if loading}
+        <OwnerReadPlaceholder label="Загружаем филиалы с сервера…" />
+      {:else if loaded && locations.length === 0}
+        <EmptyState title="Филиалов пока нет" description="Добавьте первый филиал с часовой зоной."
+          actionLabel={!saving && !uncertain ? "Добавить филиал" : undefined}
+          onAction={() => locationNameInput?.focus()} />
+      {:else if loaded}
+        <div class="rhythm-stack location-directory" aria-label="Фильтры филиалов">
+          <label class="field">Поиск филиалов
+            <Input type="search" bind:value={query} placeholder="Название или часовой пояс" />
+          </label>
+          <p class="rhythm-muted" role="status">Найдено: {visibleLocations.length} из {locations.length}</p>
+        </div>
+        {#if visibleLocations.length === 0}
+          <EmptyState title="Филиалы не найдены" description="Измените поисковый запрос."
+            actionLabel="Сбросить поиск" onAction={() => query = ""} />
+        {:else}
+          <div class="list-items" aria-label="Сохранённые филиалы">
+            {#each visibleLocations as location (location.id)}
+              <RecordRow record={{
+                title: location.displayName,
+                subtitle: location.timeZone ?? "Часовой пояс не задан",
+              }} />
+            {/each}
           </div>
-        {/each}
-      </div>
-    {/if}
+        {/if}
+      {/if}
+    </ThemeScope>
   </section>
 
   {#if loaded}
-    <section class="card owner-form-panel">
-      <form class="owner-form" onsubmit={(event) => { event.preventDefault(); void save(); }}>
+    <section class="owner-form-panel">
+      <ThemeScope>
+      <EntityEditor title="Новый филиал" description="Укажите название и часовой пояс."
+        className="owner-form" busy={saving} disabled={loading}
+        submitLabel={uncertain ? "Повторить создание" : "Создать филиал"}
+        onSubmit={() => void save()}>
         <div class="owner-form-fields">
-          <h2>Новый филиал</h2>
           <label class="field">
             Название
             <Input
+              bind:ref={locationNameInput}
               value={displayName}
               oninput={(event) => editName(event.currentTarget.value)}
               placeholder="Студия на Невском"
@@ -212,10 +239,8 @@
         {#if uncertain}
           <p class="owner-form-note" role="status">Результат создания не подтверждён. Повторите запрос с прежними параметрами; не создавайте другой филиал до подтверждения.</p>
         {/if}
-        <Button class="owner-submit" type="submit" disabled={saving || loading}>
-          {saving ? "Сохраняем…" : uncertain ? "Повторить создание" : "Создать филиал"}
-        </Button>
-      </form>
+      </EntityEditor>
+      </ThemeScope>
     </section>
   {/if}
 </div>

@@ -130,6 +130,15 @@ async function button(cdp, label) {
     }
     return;
   }
+  if ((label === "Выйти" || label === "Сменить кабинет") &&
+      await evaluate(cdp, "Boolean(document.querySelector('.real-owner-nav'))")) {
+    const findTrigger = "[...document.querySelectorAll('.workspace-account button.rhythm-popover-trigger')].find(el=>el.getClientRects().length)";
+    if (!await evaluate(cdp, "Boolean(" + findTrigger + ")")) {
+      await evaluate(cdp, "document.querySelector('.real-owner-nav .mobile-nav button[aria-controls=mobile-more-panel]').click()");
+    }
+    await requireDom(cdp, "workspace account trigger", "Boolean(" + findTrigger + ")");
+    await evaluate(cdp, "(" + findTrigger + ").click()");
+  }
   // Authentication may be restoring on mount. Await the enabled control,
   // not merely its presence, before attempting the user's next action.
   if (label === "Я представляю бизнес" || label === "Войти через Telegram") {
@@ -340,7 +349,8 @@ async function assertPlan(pool, owner, staffId, locationId, date) {
 async function requireOverview(cdp) {
   await button(cdp, "Обзор");
   await requireDom(cdp, "persisted organization and both branches",
-    "document.querySelector('h1')?.textContent.trim()==='Synthetic browser salon' && " +
+    "document.querySelector('[data-component=PageHeader] h1')?.textContent.trim()==='Обзор' && " +
+    "document.querySelector('[data-component=PageHeader]')?.innerText.includes('Synthetic browser salon') && " +
     "document.querySelector('.list-items')?.innerText.includes('Synthetic Central') && " +
     "document.querySelector('.list-items')?.innerText.includes(" + JSON.stringify(BRANCH_NAME) + ") && " +
     "document.querySelector('.list-items')?.innerText.includes(" + JSON.stringify(BRANCH_ZONE) + ")");
@@ -485,7 +495,7 @@ async function main() {
     await requireDom(cdp,"new owner navigation after signup","document.querySelector('.real-owner-nav')");
     await button(cdp,"Обзор");
     await requireDom(cdp,"new owner workspace appears after signup",
-      "document.querySelector('h1')?.textContent.trim()==="+JSON.stringify(onboardingOrganization)+" && document.querySelector('.list-items')?.innerText.includes("+JSON.stringify(onboardingLocation)+")");
+      "document.querySelector('[data-component=PageHeader]')?.innerText.includes("+JSON.stringify(onboardingOrganization)+") && document.querySelector('.list-items')?.innerText.includes("+JSON.stringify(onboardingLocation)+")");
     const onboardingRows=await pool.query(
       `SELECT o.id::text AS tenant_id,l.id::text AS location_id,l.time_zone
          FROM cookie_tenancy.organizations o
@@ -506,7 +516,7 @@ async function main() {
       "document.querySelector('.real-owner-nav')");
     await button(cdp,"Обзор");
     await requireDom(cdp,"same verified organization restored",
-      "document.querySelector('h1')?.textContent.trim()==="+JSON.stringify(onboardingOrganization));
+      "document.querySelector('[data-component=PageHeader]')?.innerText.includes("+JSON.stringify(onboardingOrganization)+")");
     assert.ok(responses.slice(beforeRestore).some(r=>r.path.endsWith("/session-context")&&r.status===200));
     await button(cdp, "Сменить кабинет");
     await requireDom(cdp, "returned to identity chooser without sign-in",
@@ -526,7 +536,11 @@ async function main() {
     await fill(cdp,"#customer-tenant-id",dualTenant);
     await evaluate(cdp,"document.querySelector('.identity-consent input').click()");
     await requireDom(cdp,"consented client enrollment ready","[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Продолжить как клиент'&&!b.disabled)");
+    const customerChunk = (r) => /^\/assets\/StagingCustomerGate-[^/]+\.js$/.test(r.path);
+    assert.equal(responses.filter(customerChunk).length, 0, "Customer workspace loaded before entering it");
     await button(cdp,"Продолжить как клиент");
+    await poll("customer workspace loaded on demand", () =>
+      responses.some((r) => customerChunk(r) && r.status === 200));
     const clientGate = "document.querySelector('[aria-label=\"Клиентский вход staging\"] h1')?.textContent.trim()==='Вход клиента подтверждён' && !document.querySelector('.real-owner-nav')";
     await requireDom(cdp,"same identity enters client workspace",clientGate);
     const enrolled = await pool.query(
@@ -714,6 +728,13 @@ async function main() {
     await button(cdp, "Услуги");
     await requireDom(cdp, "owner click updates path without reload",
       "location.pathname==='/services' && window.__kukiNavigationMarker===1 && document.body.innerText.includes('Услуги салона')");
+    await requireDom(cdp, "only one owner page title",
+      "document.querySelectorAll('main h1').length===1 && document.querySelector('[data-component=PageHeader] h1').textContent==='Услуги салона'");
+    await requireDom(cdp, "service action ready",
+      "[...document.querySelectorAll('[data-component=PageHeader] button')].some(b=>b.textContent.trim()==='Новая услуга'&&!b.disabled)");
+    await button(cdp, "Новая услуга");
+    await requireDom(cdp, "new service focuses the real editor",
+      "document.activeElement instanceof HTMLInputElement && document.activeElement.closest('.owner-form')!==null");
     await evaluate(cdp, "history.back()");
     await requireDom(cdp, "back restores locations",
       "location.pathname==='/locations' && window.__kukiNavigationMarker===1 && document.querySelector('[data-screen=locations][aria-current=page]')");
@@ -730,7 +751,23 @@ async function main() {
     );
     await requireDom(cdp, "real appearance draft loaded", "document.querySelector('.brand-editor') && document.body.innerText.includes('Не опубликовано') && document.querySelector('.brand-presets button')");
     await checkWidth(cdp, "real appearance 375px");
+    await requireDom(cdp,"narrow appearance starts in settings","document.querySelector('.brand-settings').getClientRects().length>0 && document.querySelector('.brand-preview').getClientRects().length===0");
+    const appearanceBeforePreview = responses.filter(r=>r.path.includes("/appearance")).length;
     await evaluate(cdp, "[...document.querySelectorAll('.brand-presets button')].find(b=>b.textContent.includes('Ботаника')).click()");
+    await button(cdp, "Предпросмотр");
+    await requireDom(cdp,"draft preview is visible with unsaved state","document.querySelector('.brand-preview').getClientRects().length>0 && document.querySelector('.brand-settings').getClientRects().length===0 && document.querySelector('.brand-preview').innerText.includes('не опубликованная страница') && document.querySelector('.brand-view-switch').innerText.includes('несохранённые изменения')");
+    for (const [width,height] of [[320,568],[375,812],[768,900]]) {
+      await viewport(cdp,width,height);
+      await checkWidth(cdp,"RC9.4 appearance preview "+width+"px");
+      await requireDom(cdp,"preview retained at "+width,"document.querySelector('.brand-preview').getClientRects().length>0 && document.querySelector('.brand-settings').getClientRects().length===0");
+    }
+    await viewport(cdp,1280,800);
+    await requireDom(cdp,"desktop settings and preview side by side","document.querySelector('.brand-settings').getClientRects().length>0 && document.querySelector('.brand-preview').getClientRects().length>0 && document.querySelector('.brand-view-switch').getClientRects().length===0");
+    await checkWidth(cdp,"RC9.4 desktop appearance");
+    await viewport(cdp,375,812);
+    await button(cdp, "Настройки");
+    await requireDom(cdp,"return to settings preserves draft","document.querySelector('.brand-settings').getClientRects().length>0 && document.querySelector('.brand-preview').getClientRects().length===0 && document.querySelector('.brand-presets button.active')?.textContent.includes('Ботаника')");
+    assert.equal(responses.filter(r=>r.path.includes("/appearance")).length,appearanceBeforePreview,"Preview navigation must not save, publish or refetch");
     await button(cdp, "Сохранить черновик");
     await requireDom(cdp, "appearance saved on server", "document.body.innerText.includes('Черновик сохранён на сервере') && document.querySelector('.brand-presets button.active')?.textContent.includes('Ботаника')");
     const brand = await pool.query("SELECT draft_revision::text, draft_config, published_revision FROM cookie_appearance.organization_branding WHERE tenant_id=$1::uuid", [owner.tenantId]);
@@ -752,6 +789,8 @@ async function main() {
     await waitForm(cdp, "real service form");
     await checkWidth(cdp, "real services 375px");
     await checkLabeledControls(cdp, "real service form");
+    await requireDom(cdp, "shared service editor", "document.querySelector('form[data-component=EntityEditor].owner-form')?.getAttribute('aria-busy')==='false'");
+    assert.equal(await evaluate(cdp, "document.querySelector('.owner-form').checkValidity()"), false);
     await fill(cdp, ".owner-form input:not([type=number])", "Synthetic E2E Service");
     await fill(cdp, ".owner-form input[type=number]:nth-of-type(1)", "45");
     // Enter the business inputs explicitly, including the new buffer.
@@ -760,6 +799,24 @@ async function main() {
     await submitValidForm(cdp, ".owner-form");
     await requireDom(cdp, "persisted service renders",
       "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Service') && document.querySelector('.list-items')?.innerText.includes('Буфер: 15 мин') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    const serviceReadsBeforeFilter = responses.filter(r=>r.path.endsWith("/services")).length;
+    await fill(cdp, ".service-directory input[type=search]", "  SYNTHETIC E2E  ");
+    await requireDom(cdp, "case insensitive service search", "document.querySelector('.list-items [data-component=RecordRow]')?.innerText.includes('Synthetic E2E Service')");
+    await button(cdp, "Активные");
+    await requireDom(cdp, "draft not shown in active filter", "document.querySelector('[data-component=EmptyState]')?.innerText.includes('Услуги не найдены') && !document.querySelector('.list-items')");
+    await button(cdp, "Черновики");
+    await requireDom(cdp, "draft filter restores record", "document.querySelector('.list-items [data-component=RecordRow]')?.innerText.includes('Synthetic E2E Service')");
+    await fill(cdp, ".service-directory input[type=search]", "no-matching-service");
+    await requireDom(cdp, "search empty differs from empty catalog", "document.querySelector('[data-component=EmptyState]')?.innerText.includes('Услуги не найдены') && !document.querySelector('.list-items')");
+    await button(cdp, "Сбросить фильтры");
+    await requireDom(cdp, "reset restores catalog", "document.querySelector('.service-directory input').value==='' && document.querySelector('.list-items [data-component=RecordRow]') && [...document.querySelectorAll('.service-directory [aria-pressed=true]')].some(b=>b.textContent.trim()==='Все')");
+    assert.equal(responses.filter(r=>r.path.endsWith("/services")).length,serviceReadsBeforeFilter,"Filtering must use the existing server snapshot");
+    for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+      await viewport(cdp,width,height);
+      await checkWidth(cdp,"RC9.4 service directory "+width+"px");
+      await checkLabeledControls(cdp,"RC9.4 service directory "+width+"px");
+    }
+    await viewport(cdp,375,812);
     const initialBuffer = await pool.query("SELECT post_service_buffer_minutes FROM cookie_catalog.services WHERE tenant_id=$1::uuid", [owner.tenantId]);
     assert.deepEqual(initialBuffer.rows, [{post_service_buffer_minutes:15}]);
     await button(cdp, "Филиалы");
@@ -767,20 +824,53 @@ async function main() {
       "document.querySelector('h1')?.textContent.trim()==='Филиалы' && document.querySelector('.list-items')?.innerText.includes('Synthetic Central') && document.querySelector('.owner-form input')");
     await checkWidth(cdp, "real locations 375px");
     await checkLabeledControls(cdp, "real locations form");
+    await requireDom(cdp, "shared location editor", "document.querySelector('form[data-component=EntityEditor].owner-form')?.getAttribute('aria-busy')==='false'");
+    await button(cdp, "Новый филиал");
+    await requireDom(cdp, "new location focuses name", "document.activeElement===document.querySelector('.owner-form input')");
+    assert.equal(await evaluate(cdp, "document.querySelector('.owner-form').checkValidity()"), false);
+    const requestsBeforeInvalidLocation = responses.filter(r=>r.path.endsWith("/locations")).length;
     await fill(cdp, ".owner-form input[placeholder='Студия на Невском']", BRANCH_NAME);
+    await fill(cdp, ".owner-form input[placeholder='Europe/Moscow']", "Invalid/Timezone");
+    await submitValidForm(cdp, ".owner-form");
+    await requireDom(cdp, "invalid location timezone retains input", "document.querySelector('.alert-error')?.innerText.includes('IANA') && document.querySelectorAll('.owner-form input')[1]?.value==='Invalid/Timezone'");
+    assert.equal(responses.filter(r=>r.path.endsWith("/locations")).length,requestsBeforeInvalidLocation,"Invalid timezone must not send a create request");
     await fill(cdp, ".owner-form input[placeholder='Europe/Moscow']", BRANCH_ZONE);
     await submitValidForm(cdp, ".owner-form");
     await requireDom(cdp, "browser-created branch saved",
       "document.querySelector('.list-items')?.innerText.includes(" + JSON.stringify(BRANCH_NAME) + ") && !document.querySelector('.owner-form button[type=submit]')?.disabled");
     const locationId = await assertBranch(pool, owner);
+    const locationsBeforeFilter = responses.filter(r=>r.path.endsWith("/locations")).length;
+    await fill(cdp, ".location-directory input[type=search]", BRANCH_ZONE.toUpperCase());
+    await requireDom(cdp, "location search by time zone", "document.querySelector('.list-items [data-component=RecordRow]')?.innerText.includes("+JSON.stringify(BRANCH_NAME)+")");
+    await fill(cdp, ".location-directory input[type=search]", "no-matching-branch");
+    await requireDom(cdp, "no matching location", "document.querySelector('[data-component=EmptyState]')?.innerText.includes('Филиалы не найдены') && !document.querySelector('.list-items')");
+    await button(cdp, "Сбросить поиск");
+    await requireDom(cdp, "location search reset", "document.querySelector('.location-directory input').value==='' && document.querySelector('.list-items')?.innerText.includes('Synthetic Central') && document.querySelector('.list-items')?.innerText.includes("+JSON.stringify(BRANCH_NAME)+")");
+    assert.equal(responses.filter(r=>r.path.endsWith("/locations")).length,locationsBeforeFilter,"Location filtering must not request new data");
+    for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+      await viewport(cdp,width,height);
+      await checkWidth(cdp,"RC9.4 location directory "+width+"px");
+      await checkLabeledControls(cdp,"RC9.4 location directory "+width+"px");
+    }
+    await viewport(cdp,375,812);
     await requireOverview(cdp);
+    await fill(cdp, ".owner-day-overview select", locationId, "change");
+    await requireDom(cdp, "selected branch day loaded from API",
+      "document.querySelector('.owner-day-overview select')?.value==="+JSON.stringify(locationId)+" && document.querySelector('.owner-day-overview [data-component=MetricStrip]') && document.querySelector('.owner-day-overview')?.innerText.includes('На сегодня записей нет.')");
     await checkWidth(cdp, "real overview 375px");
+    await button(cdp, "Весь календарь");
+    await requireDom(cdp, "overview shortcut preserves selected branch",
+      "document.querySelector('.owner-calendar select')?.value==="+JSON.stringify(locationId)+" && document.querySelector('.owner-calendar input[type=date]')?.disabled===false");
 
     await button(cdp, "Мастера");
     await requireDom(cdp, "real staff page", "document.querySelector('h1')?.textContent.trim()==='Мастера'");
     await requireDom(cdp, "real staff form", "document.querySelectorAll('.owner-form select').length===2");
     await checkWidth(cdp, "real staff 375px");
     await checkLabeledControls(cdp, "real staff form");
+    await requireDom(cdp, "shared staff editor", "document.querySelector('form[data-component=EntityEditor].owner-form')?.getAttribute('aria-busy')==='false'");
+    await button(cdp, "Добавить мастера");
+    await requireDom(cdp, "new staff focuses name", "document.activeElement===document.querySelector('.owner-form input')");
+    assert.equal(await evaluate(cdp, "document.querySelector('.owner-form').checkValidity()"), false);
     await fill(cdp, ".owner-form select", locationId, "change");
     assert.equal(await evaluate(cdp, "document.querySelector('.owner-form select').value"), locationId);
     await fill(cdp, ".owner-form input:nth-of-type(1)", "Synthetic E2E Staff");
@@ -788,10 +878,41 @@ async function main() {
     await submitValidForm(cdp, ".owner-form");
     await requireDom(cdp, "persisted staff renders",
       "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Staff') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    const staffReadsBeforeFilter = responses.filter(r=>r.path.endsWith("/staff")||r.path.endsWith("/services")).length;
+    await fill(cdp, ".staff-directory input[type=search]", "  STYLIST  ");
+    await requireDom(cdp, "staff search by specialization", "document.querySelector('.list-items [data-component=RecordRow]')?.innerText.includes('Synthetic E2E Staff')");
+    await fill(cdp, ".staff-directory select", locationId, "change");
+    await requireDom(cdp, "staff filter uses assigned location ID", "document.querySelector('.staff-directory select').value==="+JSON.stringify(locationId)+" && document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Staff')");
+    await evaluate(cdp, "(()=>{const s=document.querySelector('.staff-directory select');s.value=[...s.options].find(o=>o.value&&o.value!=="+JSON.stringify(locationId)+").value;s.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    await requireDom(cdp, "other branch does not show staff", "document.querySelector('[data-component=EmptyState]')?.innerText.includes('Мастера не найдены') && !document.querySelector('.list-items')");
+    await fill(cdp, ".staff-directory select", locationId, "change");
+    await button(cdp, "Активированы");
+    await requireDom(cdp, "unpublished staff not bookable", "document.querySelector('[data-component=EmptyState]')?.innerText.includes('Мастера не найдены')");
+    await button(cdp, "Черновики");
+    await requireDom(cdp, "draft staff filter", "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Staff')");
+    await fill(cdp, ".staff-directory input[type=search]", "no-matching-staff");
+    await requireDom(cdp, "staff search no results", "document.querySelector('[data-component=EmptyState]')?.innerText.includes('Мастера не найдены')");
+    await button(cdp, "Сбросить фильтры");
+    await requireDom(cdp, "staff filters reset", "document.querySelector('.staff-directory input').value==='' && document.querySelector('.staff-directory select').value==='' && document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Staff')");
+    assert.equal(responses.filter(r=>r.path.endsWith("/staff")||r.path.endsWith("/services")).length,staffReadsBeforeFilter,"Staff filtering must not request new data");
+    for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+      await viewport(cdp,width,height);
+      await checkWidth(cdp,"RC9.4 staff directory "+width+"px");
+      await checkLabeledControls(cdp,"RC9.4 staff directory "+width+"px");
+    }
+    await viewport(cdp,375,812);
     await button(cdp, "Услуги");
     await requireDom(cdp, "service edit button", "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Service')");
     await button(cdp, "Изменить");
     await requireDom(cdp, "edit selected", "document.querySelector('.owner-form')?.innerText.includes('Сохранить изменения') && document.querySelector('input[name=post-service-buffer-minutes]')?.value==='15'");
+    await requireDom(cdp, "edit focuses name input", "document.activeElement===document.querySelector('.owner-form input:not([type=number])')");
+    const serviceWritesBeforeCancel = responses.filter(r=>r.path.endsWith("/services")||r.path.includes("/services/")).length;
+    await fill(cdp, ".owner-form input:not([type=number])", "Unsaved synthetic edit");
+    await button(cdp, "Отменить редактирование");
+    await requireDom(cdp, "cancel returns to empty create form", "document.querySelector('.owner-form input')?.value==='' && document.querySelector('.owner-form button[type=submit]')?.innerText.includes('Сохранить черновик')");
+    assert.equal(responses.filter(r=>r.path.endsWith("/services")||r.path.includes("/services/")).length,serviceWritesBeforeCancel);
+    await button(cdp, "Изменить");
+    await requireDom(cdp, "reopen uses persisted service", "document.querySelector('.owner-form input')?.value==='Synthetic E2E Service'");
     await evaluate(cdp, "(() => {const inputs=document.querySelectorAll('.owner-form input');const values=['Synthetic E2E Edited Service','50','1250.50','0'];inputs.forEach((input,i)=>{input.value=values[i];input.dispatchEvent(new Event('input',{bubbles:true}));});})()");
     await submitValidForm(cdp, ".owner-form");
     await requireDom(cdp, "edited service visible", "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Edited Service') && document.querySelector('.list-items')?.innerText.includes('50 мин') && document.querySelector('.list-items')?.innerText.includes('Буфер: 0 мин')");
@@ -800,22 +921,42 @@ async function main() {
     await requireDom(cdp, "assignment retains edited service", "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Edited Service')");
     const beforeRestart = await assertStored(pool, owner, locationId);
     assert.ok(responses.some((r) => r.status === 200 && r.path.endsWith('/services/' + beforeRestart.serviceId)));
+    const scheduleChunk = (r) => /^\/assets\/RealOwnerSchedulePage-[^/]+\.js$/.test(r.path);
+    assert.equal(responses.filter(scheduleChunk).length, 0, "Schedule editor loaded before navigation");
     await button(cdp, "Расписание");
+    await poll("schedule editor loaded on demand", () =>
+      responses.some((r) => scheduleChunk(r) && r.status === 200));
     await requireDom(cdp, "real schedule loaded with assigned branch",
       "document.querySelector('h1')?.textContent.trim()==='Расписание' && document.querySelectorAll('.owner-form input[type=datetime-local]').length===2 && " +
       "document.querySelector('.owner-form .owner-form-note')?.innerText.includes(" + JSON.stringify(BRANCH_ZONE) + ")");
     await checkWidth(cdp, "real schedule 375px");
     await checkLabeledControls(cdp, "real schedule form");
+    await requireDom(cdp, "shared schedule editor", "document.querySelector('form[data-component=EntityEditor].owner-form')?.getAttribute('aria-busy')==='false'");
+    await button(cdp, "Новая смена");
+    await requireDom(cdp, "new shift focuses staff selection", "document.activeElement===document.querySelector('.owner-form select')");
     const date = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
     await evaluate(cdp, "(() => {const fields=document.querySelectorAll('.owner-form input[type=datetime-local]');" +
       "const values=" + JSON.stringify([date + "T10:00", date + "T18:00"]) + ";" +
       "fields.forEach((field,index)=>{field.value=values[index];field.dispatchEvent(new Event('change',{bubbles:true}));});})()");
+    await evaluate(cdp, "(()=>{const send=window.fetch.bind(window);let lost=false;window.__rc94ShiftKeys=[];window.__rc94ShiftBodies=[];window.__rc94ShiftReject=false;window.fetch=async(input,init)=>{if(init?.method==='POST'&&String(input).endsWith('/shift-plans')){window.__rc94ShiftKeys.push(new Headers(init.headers).get('idempotency-key'));window.__rc94ShiftBodies.push(init.body);if(window.__rc94ShiftReject){window.__rc94ShiftReject=false;return Response.json({error:'idempotency-conflict'},{status:409});}const response=await send(input,init);if(!lost&&response.status===201){lost=true;throw new Error('synthetic lost shift receipt');}return response;}return send(input,init);};})()");
     await submitValidForm(cdp, ".owner-form");
+    await requireDom(cdp, "shift commit unknown locks original form", "document.querySelector('.alert-error')?.innerText.includes('Результат исходного сохранения смены не подтверждён') && [...document.querySelectorAll('.owner-form input,.owner-form select')].every(e=>e.disabled) && document.querySelector('.owner-form button[type=submit]')?.innerText==='Повторить сохранение смены' && !document.querySelector('.alert-ok')");
+    const unknownShiftId = await assertPlan(pool, owner, beforeRestart.staffId, locationId, date);
+    await requireDom(cdp, "unknown shift blocks refresh", "[...document.querySelectorAll('[data-component=PageHeader] button')].some(b=>b.textContent.trim()==='Обновить'&&b.disabled)");
+    await evaluate(cdp, "window.__rc94ShiftReject=true");
+    await button(cdp, "Повторить сохранение смены");
+    await requireDom(cdp, "later conflict retains shift uncertainty", "window.__rc94ShiftKeys.length===2 && !window.__rc94ShiftReject && document.querySelector('.alert-error')?.innerText.includes('Результат исходного сохранения смены не подтверждён') && [...document.querySelectorAll('.owner-form input,.owner-form select')].every(e=>e.disabled) && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    await button(cdp, "Повторить сохранение смены");
     await requireDom(cdp, "browser shift draft and server confirmation",
       "document.querySelector('.schedule-summary')?.innerText.includes('Synthetic E2E Staff') && " +
       "document.querySelector('.schedule-summary')?.innerText.includes('Черновик') && " +
       "document.querySelector('.alert-ok')?.innerText.includes('Черновик сохранён') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
     const shiftId = await assertPlan(pool, owner, beforeRestart.staffId, locationId, date);
+    assert.equal(shiftId,unknownShiftId,"Retry must resolve original persisted draft");
+    const shiftAttempts = await evaluate(cdp,"({keys:window.__rc94ShiftKeys,bodies:window.__rc94ShiftBodies})");
+    assert.equal(shiftAttempts.keys.length,3);
+    assert.equal(new Set(shiftAttempts.keys).size,1);
+    assert.equal(new Set(shiftAttempts.bodies).size,1);
     await benchmarkOwnerNavigation(cdp);
     // The compiled API mounts the real owner publish route only because BOTH
     // explicit staging flags are set, but a separately issued live Appearance
@@ -923,13 +1064,29 @@ async function main() {
     assert.equal(await assertPlan(pool, owner, beforeRestart.staffId, locationId, date), shiftId);
     await button(cdp, "Мастера");
     await requireDom(cdp, "staff after restart", "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Staff')");
-    for (const [width, height] of [[320, 568], [1280, 800]]) {
+    for (const [width, height] of [[320, 568], [768, 900], [1280, 800]]) {
       await viewport(cdp, width, height);
       await checkWidth(cdp, "real staff " + width + "px");
       await checkLabeledControls(cdp, "real staff " + width + "px");
       await button(cdp, "Услуги");
       await requireDom(cdp, "service list at " + width, "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Edited Service')");
       await checkWidth(cdp, "real services " + width + "px");
+      if (width >= 681) {
+        if (width === 1280) await viewport(cdp, width, 480);
+        const trigger = ".sidebar-bottom .rhythm-popover-trigger";
+        const target = await evaluate(cdp,
+          "(() => {const b=document.querySelector(" + JSON.stringify(trigger) + ");if(!b)return null;const r=b.getBoundingClientRect();const x=r.x+r.width/2,y=r.y+r.height/2;return b.contains(document.elementFromPoint(x,y))?{x,y}:null;})()");
+        assert.ok(target, "Workspace account must be clickable at " + width);
+        await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...target });
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...target });
+        await requireDom(cdp, "account menu opened and focused at " + width,
+          "Boolean(document.activeElement?.closest('.workspace-account [popover]'))");
+        await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+        await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+        await requireDom(cdp, "account menu closed and focus returned at " + width,
+          "document.activeElement?.matches(" + JSON.stringify(trigger) + ") && !document.querySelector('.workspace-account [popover]')?.matches(':popover-open')");
+        if (width === 1280) await viewport(cdp, width, height);
+      }
       await requireOverview(cdp);
       await checkWidth(cdp, "real overview " + width + "px");
       await checkLabeledControls(cdp, "real overview " + width + "px");
@@ -960,11 +1117,29 @@ async function main() {
     await checkWidth(cdp, "activated staging staff");
     await button(cdp, "Расписание");
     await requireDom(cdp, "draft ready for explicit publication", "document.querySelector('.schedule-summary')?.innerText.includes('Черновик') && Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Подготовить публикацию')");
+    const scheduleReadsBeforeFilter = responses.filter(r=>r.path.endsWith("/shift-plans")||r.path.endsWith("/staging-shift-publication")||r.path.endsWith("/staff")||r.path.endsWith("/locations")).length;
+    await fill(cdp, ".schedule-directory select:first-of-type", beforeRestart.staffId, "change");
+    await requireDom(cdp, "staff schedule filter", "document.querySelector('.schedule-directory select').value==="+JSON.stringify(beforeRestart.staffId)+" && document.querySelector('.schedule-summary [data-component=RecordRow]')?.innerText.includes('Черновик')");
+    await evaluate(cdp, "(()=>{const s=document.querySelectorAll('.schedule-directory select')[1];s.value=[...s.options].find(o=>o.value&&o.value!=="+JSON.stringify(locationId)+").value;s.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    await requireDom(cdp, "other branch has no matching draft", "document.querySelector('[data-component=EmptyState]')?.innerText.includes('Черновики не найдены') && !document.querySelector('.schedule-summary')");
+    await button(cdp, "Сбросить фильтры");
+    await requireDom(cdp, "schedule reset restores draft and publish action", "[...document.querySelectorAll('.schedule-directory select')].every(s=>s.value==='') && document.querySelector('.schedule-summary')?.innerText.includes('Черновик')");
+    assert.equal(responses.filter(r=>r.path.endsWith("/shift-plans")||r.path.endsWith("/staging-shift-publication")||r.path.endsWith("/staff")||r.path.endsWith("/locations")).length,scheduleReadsBeforeFilter,"Schedule filtering must use existing reads");
     await button(cdp, "Подготовить публикацию");
     await requireDom(cdp, "confirmation before active shift", "document.querySelector('[aria-label=\"Подтверждение публикации смены\"]')");
     assert.equal((await pool.query("SELECT count(*)::int AS count FROM cookie_scheduling.shift_windows WHERE tenant_id=$1::uuid AND active",[owner.tenantId])).rows[0].count,0);
     await button(cdp, "Подтвердить публикацию");
-    await requireDom(cdp, "published shift read after commit", "document.querySelector('.schedule-summary')?.innerText.includes('Опубликована в тестовом контуре')");
+    await requireDom(cdp, "published shift read after commit", "document.querySelector('.schedule-summary [data-component=ScheduleRow]')?.innerText.includes('Опубликована в тестовом контуре')");
+    await evaluate(cdp, "(()=>{const s=document.querySelectorAll('.schedule-directory select')[1];s.value=[...s.options].find(o=>o.value&&o.value!=="+JSON.stringify(locationId)+").value;s.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    await requireDom(cdp, "published shift filter no match", "[...document.querySelectorAll('[data-component=EmptyState]')].some(e=>e.innerText.includes('Опубликованные смены не найдены')) && !document.querySelector('[data-component=ScheduleRow]')");
+    await button(cdp, "Сбросить фильтры");
+    await requireDom(cdp, "published shift reset", "document.querySelector('[data-component=ScheduleRow]')?.innerText.includes('Опубликована в тестовом контуре')");
+    for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+      await viewport(cdp,width,height);
+      await checkWidth(cdp,"RC9.4 schedule directory "+width+"px");
+      await checkLabeledControls(cdp,"RC9.4 schedule directory "+width+"px");
+    }
+    await viewport(cdp,375,812);
     const shifts = await pool.query("SELECT id::text,active FROM cookie_scheduling.shift_windows WHERE tenant_id=$1::uuid",[owner.tenantId]);
     assert.equal(shifts.rowCount,1);
     assert.equal(shifts.rows[0].active,true);
@@ -1005,17 +1180,73 @@ async function main() {
     assert.ok(responses.some(r=>r.status===200&&r.path.endsWith("/staging-customer-context")));
     await checkWidth(cdp,"real client context");
     const panel='[aria-label="Клиентская витрина staging"]';
-    await requireDom(cdp,"published client catalog","document.querySelector("+JSON.stringify(panel+" select")+")?.options.length===2");
-    for(let i=0;i<3;i++){
-      await requireDom(cdp,"available selection "+i,"document.querySelectorAll("+JSON.stringify(panel+" select")+")["+i+"]?.options.length===2 && !document.querySelectorAll("+JSON.stringify(panel+" select")+")["+i+"]?.disabled");
-      await evaluate(cdp,"(()=>{const s=document.querySelectorAll("+JSON.stringify(panel+" select")+")["+i+"];s.value=s.options[1].value;s.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    const serviceChoice = "document.querySelector("+JSON.stringify(panel+" [data-component=ChoiceList] button")+")";
+    await requireDom(cdp,"published client catalog",serviceChoice);
+    await requireDom(cdp,"future booking steps and continue unavailable",
+      "document.querySelectorAll("+JSON.stringify(panel+" .rhythm-steps button:disabled")+")?.length===3 && [...document.querySelectorAll("+JSON.stringify(panel+" button")+ ")].some(b=>b.textContent.trim()==='Продолжить'&&b.disabled)");
+    await fill(cdp, panel+" input[type=search]", "несуществующая услуга");
+    await requireDom(cdp,"no matching services","document.querySelector("+JSON.stringify(panel)+")?.innerText.includes('Услуги по вашему запросу не найдены')");
+    await fill(cdp, panel+" input[type=search]", "");
+    await requireDom(cdp,"service returns after clearing search",serviceChoice);
+    await evaluate(cdp,serviceChoice+".click()");
+    await button(cdp,"Продолжить");
+    await requireDom(cdp,"next step heading receives focus",
+      "document.activeElement?.matches("+JSON.stringify(panel+" [data-component=BookingLayout] h2")+") && document.activeElement.textContent==='Филиал и мастер'");
+    const beforeSectionJump = responses.length;
+    await button(cdp,"К моим записям");
+    await requireDom(cdp,"history navigation focus","document.activeElement?.matches('[aria-label=\"Мои записи\"] h2')");
+    await button(cdp,"К онлайн-записи");
+    await requireDom(cdp,"booking navigation preserves active step","document.activeElement?.matches('[data-component=BookingLayout] h2') && document.activeElement.textContent==='Филиал и мастер'");
+    assert.equal(responses.slice(beforeSectionJump).filter(r=>r.path.endsWith("/staging-customer-offers")||r.path.endsWith("/staging-customer-history")).length,0,"Section navigation must not remount or refetch");
+    const choiceSelector = label => panel+' [data-component="ChoiceList"][aria-label="'+label+'"] button[data-component="ChoiceRow"]';
+    const chooseBranchAndStaff = async () => {
+      for (const label of ["Филиал", "Мастер"]) {
+        const selector = choiceSelector(label);
+        await requireDom(cdp,"available selection "+label,
+          "document.querySelectorAll("+JSON.stringify(selector)+").length===1 && !document.querySelector("+JSON.stringify(selector)+").disabled");
+        await evaluate(cdp,"document.querySelector("+JSON.stringify(selector)+").click()");
+        await requireDom(cdp,"selected "+label,
+          "document.querySelector("+JSON.stringify(selector+"[aria-pressed=true]")+")");
+      }
+    };
+    await requireDom(cdp,"staff hidden before branch","!document.querySelector("+JSON.stringify(choiceSelector("Мастер"))+")");
+    await chooseBranchAndStaff();
+    for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+      await viewport(cdp,width,height);
+      await checkWidth(cdp,"branch and staff choices "+width+"px");
+      await checkLabeledControls(cdp,"branch and staff choices "+width+"px");
     }
+    await viewport(cdp,375,812);
+    await button(cdp,"Продолжить");
     await requireDom(cdp,"client date enabled","!document.querySelector("+JSON.stringify(panel+" input[type=date]")+")?.disabled");
     await evaluate(cdp,"(()=>{const d=document.querySelector("+JSON.stringify(panel+" input[type=date]")+");d.value="+JSON.stringify(date)+";d.dispatchEvent(new Event('change',{bubbles:true}));})()");
     await button(cdp,"Найти свободное время");
     await requireDom(cdp,"real customer slots","document.querySelectorAll("+JSON.stringify(panel+" .customer-slot-choice")+")?.length===29");
     await evaluate(cdp,"document.querySelector("+JSON.stringify(panel+" .customer-slot-choice")+").click()");
+    await evaluate(cdp,"document.querySelectorAll("+JSON.stringify(panel+" .rhythm-steps button") + ")[1].click()");
+    const selectedChoices = "[...document.querySelectorAll("+JSON.stringify(panel+' [data-component="ChoiceRow"][aria-pressed="true"]')+")].map(b=>b.textContent.trim())";
+    await requireDom(cdp,"selected branch and staff preserved on back",selectedChoices+".length===2");
+    const chosenBranchAndStaff = await evaluate(cdp,selectedChoices);
+    // Re-selecting an already selected branch must not clear valid downstream state.
+    await evaluate(cdp,"document.querySelector("+JSON.stringify(choiceSelector("Филиал")+"[aria-pressed=true]")+").click()");
+    assert.deepEqual(await evaluate(cdp,selectedChoices),chosenBranchAndStaff);
+    await button(cdp,"Продолжить");
+    await requireDom(cdp,"selected time preserved on return",
+      "document.querySelector("+JSON.stringify(panel+" .customer-slot-choice[aria-pressed=true]")+")");
+    await evaluate(cdp,"document.querySelectorAll("+JSON.stringify(panel+" .rhythm-steps button") + ")[1].click()");
+    assert.deepEqual(await evaluate(cdp,
+      selectedChoices), chosenBranchAndStaff);
+    await button(cdp,"Продолжить");
+    await button(cdp,"Продолжить");
     await requireDom(cdp,"slot is not reserved","document.querySelector("+JSON.stringify(panel+" .customer-choice-summary")+")?.innerText.includes('Время не забронировано')");
+    for (const [width, height] of [[320, 568], [375, 812], [768, 900], [1280, 800]]) {
+      await viewport(cdp, width, height);
+      await checkWidth(cdp, "booking review " + width + "px");
+      await checkLabeledControls(cdp, "booking review " + width + "px");
+      await requireDom(cdp, "booking review retained at " + width,
+        "document.querySelector("+JSON.stringify(panel+" [aria-current=step]")+")?.innerText.includes('Проверка') && document.querySelector("+JSON.stringify(panel+" [data-component=BookingTicket]")+")");
+    }
+    await viewport(cdp, 375, 812);
     assert.ok(responses.some(r=>r.status===200&&r.path.endsWith("/staging-customer-offers")));
     assert.ok(responses.some(r=>r.status===200&&r.path.endsWith("/staging-customer-slots")));
     assert.equal((await pool.query("SELECT count(*)::int AS count FROM cookie_booking.bookings WHERE tenant_id=$1::uuid",[owner.tenantId])).rows[0].count,0);
@@ -1031,7 +1262,7 @@ async function main() {
     assert.deepEqual(errors, [], "Unexpected browser runtime errors");
     // Main's suspended-tab expiry contract also applies to the client surface.
     script=await loadAndEnterTelegram(cdp,origin+"?surface=customer-staging",signedProof(botToken,customerUserId),script,"customer");
-    await requireDom(cdp,"client catalog before local expiry","document.querySelector("+JSON.stringify(panel+" select")+")?.options.length===2");
+    await requireDom(cdp,"client catalog before local expiry",serviceChoice);
     await evaluate(cdp,"window.__cookieTestClockMs=3600001;document.dispatchEvent(new Event('visibilitychange'));");
     await requireDom(cdp,"client fails closed on local expiry","!document.querySelector("+JSON.stringify(panel)+") && document.body.innerText.includes('Вход клиента') && !document.querySelector('.real-owner-nav')");
     script=await loadAndEnterTelegram(cdp,origin,signedProof(botToken,userId),script,"business");
@@ -1052,8 +1283,15 @@ async function main() {
     await requireDom(cdp,"calendar branch loaded","document.querySelector(\'.owner-calendar input[type=date]\')?.disabled===false && document.querySelector(\'.owner-calendar select\')?.value==="+JSON.stringify(locationId));
     await fill(cdp,".owner-calendar input[type=date]",date,"change");
     await requireDom(cdp,"calendar reads persisted Booking","document.querySelector('[aria-label=\"Записи за выбранный период\"]')?.innerText.includes('Synthetic E2E Edited Service') && document.querySelector('.status-pill')?.innerText.includes('Подтверждена')");
+    await requireDom(cdp,"day uses real staff resource group","document.querySelector('.owner-calendar-group h3')?.innerText==='Synthetic E2E Staff' && document.querySelectorAll('.owner-calendar-group').length===1");
+    await evaluate(cdp,"(()=>{const b=document.querySelector('.owner-timeline-toggle');if(b?.getAttribute('aria-expanded')==='false')b.click();})()");
+    await requireDom(cdp,"real day timeline contains persisted booking","document.querySelectorAll('.owner-day-timeline .owner-timeline-button').length===1 && document.querySelector('.owner-timeline-button')?.getAttribute('aria-label')?.includes('Synthetic E2E Edited Service')");
+    await evaluate(cdp,"document.querySelector('.owner-timeline-button').click()");
+    await requireDom(cdp,"timeline opens protected existing detail","document.querySelector('.owner-booking-detail dl')?.innerText.includes("+JSON.stringify(bookingId)+")");
+    await checkWidth(cdp,"real day timeline");
     await button(cdp,"Неделя");
     await requireDom(cdp,"week reads persisted Booking","document.querySelector('[aria-label=\"Записи за выбранный период\"]')?.innerText.includes('Synthetic E2E Staff')");
+    await requireDom(cdp,"seven local day groups without duplicate booking","document.querySelectorAll('.owner-calendar-group').length===7 && document.querySelectorAll('.owner-calendar-group [data-booking-id]').length===1");
     assert.ok(responses.some(r=>r.status===200&&r.path.endsWith("/owner-calendar")));
     await verifyOwnerBookingDetail(cdp, responses, {
       bookingId, duration: 50, buffer: 0, priceKopecks: "125050",
@@ -1083,18 +1321,24 @@ async function main() {
     await stopServer(api);
     api = await startServer({ ...env, COOKIE_STAGING_CUSTOMER_BOOKING_MODE: "enabled", COOKIE_STAGING_CUSTOMER_CANCEL_CUTOFF_MINUTES: "60", COOKIE_STAGING_CUSTOMER_RESCHEDULE_CUTOFF_MINUTES: "30" }, origin);
     script = await loadAndEnterTelegram(cdp, origin+"?surface=customer-staging", signedProof(botToken,customerUserId), script, "customer");
-    await requireDom(cdp,"write-enabled customer catalog","document.querySelector("+JSON.stringify(panel+" select")+")?.options.length===2");
-    for(let i=0;i<3;i++){
-      await requireDom(cdp,"booking selection "+i,"document.querySelectorAll("+JSON.stringify(panel+" select")+")["+i+"]?.options.length===2 && !document.querySelectorAll("+JSON.stringify(panel+" select")+")["+i+"]?.disabled");
-      await evaluate(cdp,"(()=>{const s=document.querySelectorAll("+JSON.stringify(panel+" select")+")["+i+"];s.value=s.options[1].value;s.dispatchEvent(new Event('change',{bubbles:true}));})()");
-    }
+    await requireDom(cdp,"write-enabled customer catalog",serviceChoice);
+    await evaluate(cdp,serviceChoice+".click()");
+    await button(cdp,"Продолжить");
+    await chooseBranchAndStaff();
+    await button(cdp,"Продолжить");
     await fill(cdp,panel+" input[type=date]",date,"change");
     await button(cdp,"Найти свободное время");
     await requireDom(cdp,"slots before actual booking","document.querySelector("+JSON.stringify(panel+" .customer-slot-choice")+")");
     await evaluate(cdp,"document.querySelector("+JSON.stringify(panel+" .customer-slot-choice")+").click()");
+    await button(cdp,"Продолжить");
     await requireDom(cdp,"real write button","Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Записаться'&&!b.disabled)");
-    await button(cdp,"Записаться");
+    // Dispatch two clicks in the same browser task, before Svelte can flush.
+    // Count actual POSTs rather than relying only on the persisted row count.
+    await evaluate(cdp,"(()=>{const send=window.fetch.bind(window);window.__rc94CreateRequests=0;window.fetch=(input,init)=>{if(init?.method==='POST'&&String(input).endsWith('/staging-customer-bookings'))window.__rc94CreateRequests++;return send(input,init);};const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Записаться'&&!b.disabled);b.click();b.click();})()");
     await requireDom(cdp,"server-confirmed real booking","document.querySelector("+JSON.stringify(panel)+")?.innerText.includes('Создание записи подтверждено') && document.querySelector("+JSON.stringify(panel)+")?.innerText.includes('Фактическая стоимость')");
+    await requireDom(cdp,"confirmation replaces booking steps and receives focus",
+      "!document.querySelector("+JSON.stringify(panel+" [data-component=BookingLayout]")+") && document.activeElement?.matches("+JSON.stringify(panel+" .customer-choice-summary")+")");
+    assert.equal(await evaluate(cdp,"window.__rc94CreateRequests"),1,"Same-task double click must produce one Create request");
     const realBooking = await pool.query(
       "SELECT b.id::text,b.status,b.price_kopecks_snapshot::text AS price FROM cookie_booking.bookings b JOIN cookie_customers.staging_customer_identities c ON c.tenant_id=b.tenant_id AND c.customer_id=b.customer_id WHERE b.tenant_id=$1::uuid",
       [owner.tenantId],
@@ -1105,6 +1349,16 @@ async function main() {
     const historyPanel = '[aria-label="Мои записи"]';
     const historyContains = "document.querySelector("+JSON.stringify(historyPanel)+")?.innerText.includes("+JSON.stringify(realBooking.rows[0].id)+")";
     await requireDom(cdp,"own persisted booking in cabinet",historyContains);
+    const historyReadsBeforeFilter = responses.filter(r=>r.path.endsWith("/staging-customer-history")).length;
+    const historyFilter = '[aria-label="Мои записи"] .history-filters';
+    await requireDom(cdp,"history status filters ready","document.querySelector("+JSON.stringify(historyFilter+" [aria-pressed=true]")+")?.textContent.trim()==='Все' && [...document.querySelectorAll("+JSON.stringify(historyFilter+" button")+")].every(b=>!b.disabled)");
+    await button(cdp,"Активные");
+    await requireDom(cdp,"confirmed status filter retains own booking",historyContains);
+    await button(cdp,"Отменённые");
+    await requireDom(cdp,"empty filtered history differs from empty account","document.querySelector('[aria-label=\"Мои записи\"] [data-component=EmptyState]')?.innerText.includes('В выбранном разделе') && !document.querySelector('.customer-history li')");
+    await button(cdp,"Показать все записи");
+    await requireDom(cdp,"reset history filter restores booking",historyContains);
+    assert.equal(responses.filter(r=>r.path.endsWith("/staging-customer-history")).length,historyReadsBeforeFilter,"History filters must not fetch again");
     await button(cdp,"Обновить записи");
     await requireDom(cdp,"server history after refresh",historyContains);
     assert.ok(responses.some(r=>r.status===200&&r.path.endsWith("/staging-customer-history")));
@@ -1117,7 +1371,6 @@ async function main() {
     // Independent real-browser customer reschedule path: the same Confirmed
     // Booking changes only its UTC minute, not ID, service/staff/location,
     // price snapshot, or customer. All evidence is from live PostgreSQL.
-    await requireDom(cdp, "real client move action", "Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Перенести запись'&&!b.disabled)");
     const beforeMove = await pool.query(
       "SELECT start_at,price_kopecks_snapshot::text AS price,service_id::text AS service,staff_id::text AS staff,location_id::text AS location FROM cookie_booking.bookings WHERE tenant_id=$1::uuid AND id=$2::uuid",
       [owner.tenantId, realBooking.rows[0].id],
@@ -1125,6 +1378,15 @@ async function main() {
     assert.equal(beforeMove.rowCount, 1);
     const moveAt = date + "T10:00:00.000Z";
     assert.notEqual(beforeMove.rows[0].start_at.toISOString(), moveAt);
+    await requireDom(cdp,"customer visit starts collapsed","document.querySelector('.customer-history button[aria-expanded=false]') && ![...document.querySelectorAll('.customer-history button')].some(b=>b.textContent.trim()==='Перенести запись')");
+    const historyBeforeOpen = responses.filter(r=>r.path.endsWith("/staging-customer-history")).length;
+    await button(cdp,"Открыть запись");
+    await requireDom(cdp,"customer detail expanded","document.querySelector('.customer-history button[aria-expanded=true]') && document.querySelector('.history-detail:not([hidden])')?.innerText.includes('Управление визитом')");
+    await button(cdp,"Закрыть запись");
+    await requireDom(cdp,"customer detail collapsed","document.querySelector('.customer-history button[aria-expanded=false]') && !document.querySelector('.history-detail:not([hidden])')");
+    await button(cdp,"Открыть запись");
+    await requireDom(cdp, "real client move action", "Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Перенести запись'&&!b.disabled)");
+    assert.equal(responses.filter(r=>r.path.endsWith("/staging-customer-history")).length,historyBeforeOpen,"Opening details uses the existing verified snapshot");
     await button(cdp, "Перенести запись");
     await requireDom(cdp, "server-local staging date and verified available slot",
       "(()=>{const panel=document.querySelector(" + JSON.stringify(historyPanel) + ");const datePicker=panel?.querySelector('input[type=date]');const select=panel?.querySelector('select');return datePicker?.value===" + JSON.stringify(date) +
@@ -1151,6 +1413,13 @@ async function main() {
     await evaluate(cdp,"(()=>{const send=window.fetch.bind(window);let lost=false;window.__kukiClientMoveKeys=[];window.__kukiClientMoveBodies=[];window.__kukiClientMoveRejections=[];window.__kukiClientMoveNext=null;window.fetch=async(input,init)=>{if(init?.method==='POST'&&String(input).split('?')[0].endsWith("+JSON.stringify(clientMoveUrl)+")){window.__kukiClientMoveKeys.push(new Headers(init.headers).get('idempotency-key'));window.__kukiClientMoveBodies.push(init.body);const rejection=window.__kukiClientMoveNext;if(rejection!==null){window.__kukiClientMoveNext=null;window.__kukiClientMoveRejections.push(rejection.status);return Response.json({error:rejection.code},{status:rejection.status});}const reply=await send(input,init);if(!lost&&reply.status===200){lost=true;throw new Error('synthetic lost customer move response');}return reply;}return send(input,init);};})()");
     await button(cdp, "Подтвердить перенос");
     const clientMoveUnknown="document.querySelector("+JSON.stringify(historyPanel)+")";
+    await requireDom(cdp,"pending move blocks new booking entry","[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Новая запись')?.disabled && [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Создать ещё запись')?.disabled");
+    await requireDom(cdp,"pending move cannot close or switch detail","[...document.querySelectorAll('.customer-history button[aria-expanded]')].every(b=>b.disabled) && document.querySelector('.history-detail:not([hidden])')");
+    await button(cdp,"К онлайн-записи");
+    await requireDom(cdp,"pending move keeps receipt focus","document.activeElement?.matches('[aria-label=\"Клиентская витрина staging\"] .customer-choice-summary')");
+    await button(cdp,"К моим записям");
+    await requireDom(cdp,"pending move keeps history detail","document.activeElement?.matches('[aria-label=\"Мои записи\"] h2') && document.querySelector('.history-detail:not([hidden])')");
+    await requireDom(cdp,"pending move disables status filters","[...document.querySelectorAll('.history-filters button')].length===3 && [...document.querySelectorAll('.history-filters button')].every(b=>b.disabled)");
     await requireDom(cdp,"client move commit not acknowledged",
       clientMoveUnknown+"?.innerText.includes('Результат переноса не подтверждён')&&[..."+clientMoveUnknown+".querySelectorAll('button')].some(b=>b.textContent.trim()==='Повторить исходный перенос'&&!b.disabled)&&!"+clientMoveUnknown+".innerText.includes('Перенос подтверждён сервером')");
     const readCommittedMove=()=>pool.query(
@@ -1234,23 +1503,30 @@ async function main() {
     const receiptCard = "document.querySelector("+JSON.stringify(panel+" .customer-choice-summary")+")";
     await requireDom(cdp,"creation receipt no longer presents cancelled booking as active",
       receiptCard+"?.innerText.includes('Запись изменена после создания') && !"+receiptCard+"?.innerText.includes('Время при создании') && !"+receiptCard+"?.innerText.includes('Статус на момент обновления списка: подтверждена')");
-    await button(cdp,"Создать ещё запись");
+    const offersBeforeNewEntry = responses.filter(r=>r.path.endsWith("/staging-customer-offers")).length;
+    await button(cdp,"Новая запись");
     await requireDom(cdp,"new selection returns to live catalog after cancellation",
-      "document.querySelector("+JSON.stringify(panel+" select")+")?.options.length===2 && !"+receiptCard);
+      serviceChoice+" && !"+receiptCard);
+    await requireDom(cdp,"new booking focuses live service step","document.activeElement?.matches('[data-component=BookingLayout] h2') && document.activeElement.textContent.trim()==='Выберите услугу' && !document.querySelector('[data-component=ChoiceList] button[aria-pressed=true]')");
+    assert.equal(responses.filter(r=>r.path.endsWith("/staging-customer-offers")).length,offersBeforeNewEntry+1,"New entry must refresh offers exactly once");
     assert.equal(await evaluate(cdp,"localStorage.length + sessionStorage.length"),0,"Cancellation must not create a pending Create marker");
-    for(let i=0;i<3;i++){
-      await requireDom(cdp,"recovery selection "+i,"document.querySelectorAll("+JSON.stringify(panel+" select")+")["+i+"]?.options.length===2 && !document.querySelectorAll("+JSON.stringify(panel+" select")+")["+i+"]?.disabled");
-      await evaluate(cdp,"(()=>{const s=document.querySelectorAll("+JSON.stringify(panel+" select")+")["+i+"];s.value=s.options[1].value;s.dispatchEvent(new Event('change',{bubbles:true}));})()");
-    }
+    await evaluate(cdp,serviceChoice+".click()");
+    await button(cdp,"Продолжить");
+    await chooseBranchAndStaff();
+    await button(cdp,"Продолжить");
     await fill(cdp,panel+" input[type=date]",date,"change");
     await button(cdp,"Найти свободное время");
     await requireDom(cdp,"slots before lost response","document.querySelector("+JSON.stringify(panel+" .customer-slot-choice")+")");
     await evaluate(cdp,"document.querySelector("+JSON.stringify(panel+" .customer-slot-choice")+").click()");
+    await button(cdp,"Продолжить");
     await requireDom(cdp,"second write available","Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Записаться'&&!b.disabled)");
     // Drop the real response only after the server has returned 201.
     await evaluate(cdp,"(()=>{const send=window.fetch.bind(window);window.fetch=async(input,init)=>{const response=await send(input,init);if(init?.method==='POST'&&String(input).endsWith('/staging-customer-bookings')&&response.status===201)throw new Error('synthetic lost response');return response;};})()");
     await button(cdp,"Записаться");
     await requireDom(cdp,"uncertain actual committed result","document.querySelector("+JSON.stringify(panel)+")?.innerText.includes('Статус записи не подтверждён')");
+    await requireDom(cdp,"unknown create blocks new history entry","[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Новая запись')?.disabled");
+    await requireDom(cdp,"uncertain booking locks step navigation",
+      "[...document.querySelectorAll("+JSON.stringify(panel+" .rhythm-steps button")+")].every(b=>b.disabled)");
     assert.equal(await evaluate(cdp,"sessionStorage.length"),1);
     const beforeRecovery=await pool.query("SELECT b.id::text FROM cookie_booking.bookings b JOIN cookie_customers.staging_customer_identities c ON c.tenant_id=b.tenant_id AND c.customer_id=b.customer_id WHERE b.tenant_id=$1 AND b.status='Confirmed'",[owner.tenantId]);
     assert.equal(beforeRecovery.rowCount,1,"Real second booking must already be committed");
@@ -1301,6 +1577,8 @@ async function main() {
     // First attempt loses transport BEFORE any server write; then revoke the
     // actual customer role and retry. The original booking must be untouched.
     const beforeDeniedMove=await durableBooking();
+    await requireDom(cdp,"second booking detail ready","[...document.querySelectorAll('.customer-history li')].some(row=>row.dataset.bookingId==="+JSON.stringify(restartBookingId)+" && row.querySelector('button[aria-expanded]')&&!row.querySelector('button[aria-expanded]').disabled)");
+    await evaluate(cdp,"[...document.querySelectorAll('.customer-history li')].find(row=>row.dataset.bookingId==="+JSON.stringify(restartBookingId)+").querySelector('button[aria-expanded]').click()");
     await requireDom(cdp,"second booking ready for revocation during unknown move",
       "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Перенести запись'&&!b.disabled)");
     await button(cdp,"Перенести запись");
@@ -1425,12 +1703,14 @@ async function main() {
     // second cancellation's actual committed response, then reconcile only
     // from a fresh server history read, without issuing another mutation.
     script = await loadAndEnterTelegram(cdp, origin+"?surface=customer-staging", signedProof(botToken, customerUserId), script, "customer");
-    await requireDom(cdp, "fresh client before lost cancellation response", "Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Отменить запись'&&!b.disabled)");
     let cancellationRequests = 0;
     cdp.onEvent("Network.requestWillBeSent", ({ request }) => {
       if (request.url.startsWith(origin) && request.method === "POST" && new URL(request.url).pathname.endsWith("/staging-customer-cancellation/"+restartBookingId)) cancellationRequests++;
     });
     await evaluate(cdp, "(()=>{const send=window.fetch.bind(window);window.fetch=async(input,init)=>{const response=await send(input,init);if(init?.method==='POST'&&String(input).endsWith("+JSON.stringify("/staging-customer-cancellation/"+restartBookingId)+")&&response.status===200){window.fetch=send;throw new Error('synthetic lost cancellation response');}return response;};})()");
+    await requireDom(cdp,"restarted booking detail ready","[...document.querySelectorAll('.customer-history li')].some(row=>row.dataset.bookingId==="+JSON.stringify(restartBookingId)+" && row.querySelector('button[aria-expanded]')&&!row.querySelector('button[aria-expanded]').disabled)");
+    await evaluate(cdp,"[...document.querySelectorAll('.customer-history li')].find(row=>row.dataset.bookingId==="+JSON.stringify(restartBookingId)+").querySelector('button[aria-expanded]').click()");
+    await requireDom(cdp, "fresh client before lost cancellation response", "Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Отменить запись'&&!b.disabled)");
     await button(cdp, "Отменить запись");
     await button(cdp, "Подтвердить отмену");
     await requireDom(cdp, "uncertain cancellation remains retryable", "document.body.innerText.includes('Результат отмены не подтверждён') && Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Повторить запрос отмены'&&!b.disabled)");
@@ -1504,6 +1784,7 @@ async function main() {
     await requireDom(cdp,"owner Calendar unknown move never shown as success",
       ownerEditRoot+"?.innerText.includes('Результат переноса неизвестен')&&[..."+ownerEditRoot+".querySelectorAll('button')].some(b=>b.textContent.trim()==='Повторить исходный перенос'&&!b.disabled)");
     assert.equal(ownerMoveRequests,1,"Unknown owner move must not auto-retry");
+    await requireDom(cdp,"unknown move locks calendar navigation","document.querySelector('.owner-calendar select')?.disabled && document.querySelector('.owner-calendar input[type=date]')?.disabled && [...document.querySelectorAll('.owner-calendar .calendar-move button,.owner-calendar .segmented button')].every(b=>b.disabled) && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Обновить'&&b.disabled)");
 
     const ownerMoved=await pool.query(
       "SELECT start_at,status,price_kopecks_snapshot::text AS price,staff_id::text AS staff,service_id::text AS service,location_id::text AS location FROM cookie_booking.bookings WHERE tenant_id=$1::uuid AND id=$2::uuid",
@@ -1549,6 +1830,7 @@ async function main() {
     await requireDom(cdp,"owner Calendar refreshed only after acknowledged same-key move",
       "(()=>{const root="+ownerEditRoot+";return root?.querySelector('button[aria-expanded=false]')&&!root?.querySelector('.owner-calendar-move')})()");
     assert.equal(ownerMoveRequests,2,"Owner move must retry exactly once after explicit confirmation");
+    await requireDom(cdp,"confirmed move unlocks calendar navigation","document.querySelector('.owner-calendar select')?.disabled===false && document.querySelector('.owner-calendar input[type=date]')?.disabled===false");
     const keys=await evaluate(cdp,"window.__kukiOwnerMoveKeys");
     assert.equal(keys.length,4,"Capture initial, two rejected and final real replay attempts");
     assert.equal(typeof keys[0],"string");
@@ -1587,6 +1869,7 @@ async function main() {
     );
     assert.deepEqual(ownerCommitted.rows,[{status:"CancelledByBusiness",price:"125050"}]);
     assert.equal(ownerCancellationRequests,1,"Unknown owner result may not spontaneously retry");
+    await requireDom(cdp,"unknown cancellation retains calendar navigation lock","document.querySelector('.owner-calendar select')?.disabled && document.querySelector('.owner-calendar input[type=date]')?.disabled && [...document.querySelectorAll('.owner-calendar .calendar-move button,.owner-calendar .segmented button')].every(b=>b.disabled)");
     const cancellationEffects=async()=> (await pool.query(
       "SELECT (SELECT count(*)::int FROM cookie_booking.booking_state_audit WHERE tenant_id=$1::uuid AND booking_id=$2::uuid) AS audits,(SELECT count(*)::int FROM cookie_booking.command_receipts WHERE tenant_id=$1::uuid AND booking_id=$2::uuid AND operation='booking.cancel') AS receipts,(SELECT count(*)::int FROM cookie_jobs.outbox_events WHERE tenant_id=$1::uuid AND topic='booking.cancelled' AND payload->>'bookingId'=$2::text) AS events",
       [owner.tenantId,bookingId],
@@ -1619,6 +1902,7 @@ async function main() {
     await evaluate(cdp,clickCancellationRetry);
     await requireDom(cdp,"owner calendar refreshed after acknowledged same-key receipt",
       "(()=>{const rows=[...document.querySelectorAll('[aria-label=\"Записи за выбранный период\"] .schedule-summary')];return rows.some(r=>r.querySelector('.owner-booking-detail[data-booking-id="+JSON.stringify(bookingId)+"]')&&r.querySelector('.status-pill')?.textContent==='Отменена салоном')})()");
+    await requireDom(cdp,"confirmed cancellation unlocks calendar navigation","document.querySelector('.owner-calendar select')?.disabled===false && document.querySelector('.owner-calendar input[type=date]')?.disabled===false");
     const ownerEffects=await pool.query(
       "SELECT (SELECT count(*)::int FROM cookie_booking.booking_state_audit WHERE tenant_id=$1::uuid AND booking_id=$2::uuid) AS audits,(SELECT count(*)::int FROM cookie_booking.command_receipts WHERE tenant_id=$1::uuid AND booking_id=$2::uuid AND operation='booking.cancel') AS receipts,(SELECT count(*)::int FROM cookie_jobs.outbox_events WHERE tenant_id=$1::uuid AND topic='booking.cancelled' AND payload->>'bookingId'=$2::text) AS events",
       [owner.tenantId,bookingId],
@@ -1760,12 +2044,12 @@ async function main() {
         "!document.querySelector('.real-owner-nav, form')");
     }
     assert.deepEqual(unavailableApiRequests, [], "Unpublished salon URL triggered authenticated API");
-    console.log("PASS integrated real owner/customer browser: direct owner routes and history navigation, fresh protected reads and fail-closed revocation, Overview + Location + Service create/edit + Staff + ShiftPlan, staging activation/publication, real client catalog and opt-in Booking, PostgreSQL restart persistence, logout and 3 viewports.");
+    console.log("PASS integrated real owner/customer browser: direct owner routes and history navigation, fresh protected reads and fail-closed revocation, Overview + Location + Service create/edit + Staff + ShiftPlan, staging activation/publication, real client catalog and opt-in Booking, PostgreSQL restart persistence, logout and 4 viewports.");
   } finally {
     if (cdp) cdp.close();
     try {
       await stopBrowser(chrome);
-      if (browserData) rmSync(browserData, { recursive: true, force: true });
+      if (browserData) rmSync(browserData, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
     } finally {
       try { await stopServer(api); } finally { await pool.end(); }
     }
