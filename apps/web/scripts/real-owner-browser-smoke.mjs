@@ -471,7 +471,9 @@ async function main() {
     script = await load(cdp, origin, signedProof(botToken, onboardingUserId), script);
     await requireDom(cdp, "business signup role", "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Я представляю бизнес')");
     await button(cdp, "Я представляю бизнес");
+    await requireDom(cdp,"login heading focused","document.activeElement?.id==='identity-auth-title' && document.activeElement.textContent==='Вход в kuki'");
     await button(cdp, "Создать учётную запись");
+    await requireDom(cdp,"registration heading focused","document.activeElement?.id==='identity-auth-title' && document.activeElement.textContent==='Создать учётную запись'");
     await requireDom(cdp, "single Telegram registration action", "[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Зарегистрироваться через Telegram').length===1");
     await evaluate(cdp, "window.__cookieOrganizationLookupCount=0;const nativeFetch=window.fetch.bind(window);window.fetch=(input,init)=>{const path=new URL(String(input),window.location.href).pathname;if(path==='/v1/auth/identity/organizations'&&window.__cookieOrganizationLookupCount++===0)return Promise.resolve(new Response(null,{status:503}));return nativeFetch(input,init);};");
     await button(cdp, "Зарегистрироваться через Telegram");
@@ -489,7 +491,7 @@ async function main() {
     await fill(cdp,"#organization-name",onboardingOrganization);
     await fill(cdp,"#location-name",onboardingLocation);
     await evaluate(cdp,"(()=>{const s=document.querySelector('#identity-time-zone');s.value='Europe/Moscow';s.dispatchEvent(new Event('change',{bubbles:true}));})()");
-    await submitValidForm(cdp,".identity-auth-fields");
+    await evaluate(cdp,"(()=>{const send=window.fetch.bind(window);window.__rc94WorkspacePosts=0;window.fetch=(input,init)=>{if(init?.method==='POST'&&new URL(String(input),location.href).pathname==='/v1/auth/owner/workspace')window.__rc94WorkspacePosts++;return send(input,init);};const form=document.querySelector('.identity-auth-fields');if(!form?.checkValidity())throw Error('invalid workspace form');const button=form.querySelector('button[type=submit]');button.click();button.click();})()");
     const workspaceResponse=await poll("owner workspace API response",()=>responses.find(r=>r.path==="/v1/auth/owner/workspace"));
     assert.equal(workspaceResponse.status,201,"Owner workspace response should create a workspace; UI: "+(await evaluate(cdp,"document.body.innerText")).slice(-500));
     await requireDom(cdp,"new owner navigation after signup","document.querySelector('.real-owner-nav')");
@@ -504,6 +506,7 @@ async function main() {
       [onboardingOrganization,onboardingLocation],
     );
     assert.equal(onboardingRows.rowCount,1);
+    assert.equal(await evaluate(cdp,"window.__rc94WorkspacePosts"),1,"Same-task workspace double click must issue only one POST");
     assert.equal(onboardingRows.rows[0].time_zone,"Europe/Moscow");
 
     // Global identity remains authenticated across reload and explicit role
@@ -522,6 +525,7 @@ async function main() {
     await requireDom(cdp, "returned to identity chooser without sign-in",
       "document.body.innerText.includes('Настройте kuki') && !document.querySelector('.real-owner-nav')");
     await button(cdp, "Я представляю бизнес");
+    await requireDom(cdp,"business account section focus","document.activeElement?.matches('.identity-auth-section h2') && document.activeElement.textContent==='Кабинет организации'");
     await requireDom(cdp, "organization still available after switching",
       "document.querySelector('.identity-organization-list')?.innerText.includes("+JSON.stringify(onboardingOrganization)+")");
     // Give only the new synthetic organization's identity a private test grant.
@@ -529,9 +533,11 @@ async function main() {
     const dualTenant = onboardingRows.rows[0].tenant_id;
     await issueStagingGrant(pool, dualTenant, 1, new Date(Date.now()+3600000).toISOString());
     await button(cdp,"Сменить сценарий");
+    await requireDom(cdp,"role chooser focus restored","document.activeElement?.id==='identity-auth-title'");
     await requireDom(cdp,"dual role client choice available",
       "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Я клиент'&&!b.disabled)");
     await button(cdp,"Я клиент");
+    await requireDom(cdp,"client account section focus","document.activeElement?.matches('.identity-auth-section h2') && document.activeElement.textContent==='Клиентская запись'");
     await requireDom(cdp,"explicit first client enrollment","document.querySelector('#customer-tenant-id') && !document.querySelector('#customer-tenant-id').disabled");
     await fill(cdp,"#customer-tenant-id",dualTenant);
     await evaluate(cdp,"document.querySelector('.identity-consent input').click()");
