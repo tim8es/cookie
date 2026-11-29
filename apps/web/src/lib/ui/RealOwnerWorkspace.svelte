@@ -5,11 +5,7 @@
   import type { Screen } from "../navigation";
   import type { OwnerCalendarVisitTarget } from "../owner-calendar-api";
   import RealOwnerServicesPage from "./RealOwnerServicesPage.svelte";
-  import RealOwnerStaffPage from "./RealOwnerStaffPage.svelte";
-  import RealOwnerLocationsPage from "./RealOwnerLocationsPage.svelte";
   import PageHeader from "../components/rhythm/PageHeader.svelte";
-  import RealOwnerCalendarPage from "./RealOwnerCalendarPage.svelte";
-  import RealOwnerOverviewPage from "./RealOwnerOverviewPage.svelte";
   import RealOwnerUnavailablePage from "./RealOwnerUnavailablePage.svelte";
   import { Button } from "../components/ui/button/index.js";
 
@@ -29,23 +25,62 @@
   onDestroy(reads.close);
 </script>
 
+{#snippet loadFailure()}
+  <section class="card">
+    <p role="alert">Не удалось загрузить раздел.</p>
+    <Button type="button" variant="outline" onclick={() => window.location.reload()}>Перезагрузить страницу</Button>
+  </section>
+{/snippet}
+
 {#if screen === "home"}
-  <RealOwnerOverviewPage
-    {session}
-    {reads}
-    onOpenLocations={() => onNavigate("locations")}
-    onOpenServices={() => onNavigate("services")}
-    onOpenStaff={() => onNavigate("staff")}
-    onOpenCalendar={(locationId, visit) => { overviewCalendarLocation = locationId; overviewVisit = visit; onNavigate("calendar"); }}
-  />
+  {#await import("./RealOwnerOverviewPage.svelte")}
+    <PageHeader title="Обзор" organization={session.organizationName} />
+    <p class="card" role="status">Загружаем раздел…</p>
+  {:then module}
+    <svelte:component this={module.default}
+      {session}
+      {reads}
+      onOpenLocations={() => onNavigate("locations")}
+      onOpenServices={() => onNavigate("services")}
+      onOpenStaff={() => onNavigate("staff")}
+      onOpenCalendar={(locationId, visit) => { overviewCalendarLocation = locationId; overviewVisit = visit; onNavigate("calendar"); }}
+    />
+  {:catch}
+    <PageHeader title="Обзор" organization={session.organizationName} />
+    {@render loadFailure()}
+  {/await}
 {:else if screen === "services"}
   <RealOwnerServicesPage {session} {reads} />
 {:else if screen === "staff"}
-  <RealOwnerStaffPage {session} {reads} onOpenServices={() => onNavigate("services")} />
+  {#await import("./RealOwnerStaffPage.svelte")}
+    <PageHeader title="Мастера" organization={session.organizationName} />
+    <p class="card" role="status">Загружаем раздел…</p>
+  {:then module}
+    <svelte:component this={module.default} {session} {reads} onOpenServices={() => onNavigate("services")} />
+  {:catch}
+    <PageHeader title="Мастера" organization={session.organizationName} />
+    {@render loadFailure()}
+  {/await}
 {:else if screen === "locations"}
-  <RealOwnerLocationsPage {session} {reads} />
+  {#await import("./RealOwnerLocationsPage.svelte")}
+    <PageHeader title="Филиалы" organization={session.organizationName} />
+    <p class="card" role="status">Загружаем раздел…</p>
+  {:then module}
+    <svelte:component this={module.default} {session} {reads} />
+  {:catch}
+    <PageHeader title="Филиалы" organization={session.organizationName} />
+    {@render loadFailure()}
+  {/await}
 {:else if screen === "calendar"}
-  <RealOwnerCalendarPage {session} {reads} initialLocationId={overviewCalendarLocation} initialVisit={overviewVisit} onVisitConsumed={() => { overviewVisit = undefined; }} onOperationLock={(locked) => onOperationLock(currentSession, locked)} />
+  {#await import("./RealOwnerCalendarPage.svelte")}
+    <PageHeader title="Календарь записей" organization={session.organizationName} />
+    <p class="card" role="status">Загружаем раздел…</p>
+  {:then module}
+    <svelte:component this={module.default} {session} {reads} initialLocationId={overviewCalendarLocation} initialVisit={overviewVisit} onVisitConsumed={() => { overviewVisit = undefined; }} onOperationLock={(locked) => onOperationLock(currentSession, locked)} />
+  {:catch}
+    <PageHeader title="Календарь записей" organization={session.organizationName} />
+    {@render loadFailure()}
+  {/await}
 {:else if screen === "schedule"}
   {#await import("./RealOwnerSchedulePage.svelte")}
     <PageHeader title="Расписание" organization={session.organizationName} />

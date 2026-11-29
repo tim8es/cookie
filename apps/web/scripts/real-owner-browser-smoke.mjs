@@ -459,6 +459,10 @@ async function main() {
     await requireDom(cdp, "self-service role selection before authentication",
       "document.body.innerText.includes('Вход и регистрация') && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Я представляю бизнес') && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Я клиент')");
     await poll("auth methods response", () => responses.some((r) => r.path === "/v1/auth/methods" && r.status === 200));
+    const ownerChunk = (r) => /^\/assets\/RealOwnerWorkspace-[^/]+\.js$/.test(r.path);
+    const deferredOwnerRoute = (r) => /^\/assets\/RealOwner(?:Overview|Calendar|Staff|Locations|Schedule|Appearance)Page-[^/]+\.js$/.test(r.path);
+    assert.equal(responses.filter(ownerChunk).length,0,"Owner workspace loaded before verification");
+    assert.equal(responses.filter(deferredOwnerRoute).length,0,"Owner page loaded before verification");
     for (const [width, height] of [[320,568],[375,812],[1280,800]]) {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"self-service role selection "+width+"px");
@@ -491,11 +495,15 @@ async function main() {
     await fill(cdp,"#organization-name",onboardingOrganization);
     await fill(cdp,"#location-name",onboardingLocation);
     await evaluate(cdp,"(()=>{const s=document.querySelector('#identity-time-zone');s.value='Europe/Moscow';s.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    assert.equal(responses.filter(ownerChunk).length,0,"Unverified identity must not load owner workspace");
     await evaluate(cdp,"(()=>{const send=window.fetch.bind(window);window.__rc94WorkspacePosts=0;window.fetch=(input,init)=>{if(init?.method==='POST'&&new URL(String(input),location.href).pathname==='/v1/auth/owner/workspace')window.__rc94WorkspacePosts++;return send(input,init);};const form=document.querySelector('.identity-auth-fields');if(!form?.checkValidity())throw Error('invalid workspace form');const button=form.querySelector('button[type=submit]');button.click();button.click();})()");
     const workspaceResponse=await poll("owner workspace API response",()=>responses.find(r=>r.path==="/v1/auth/owner/workspace"));
     assert.equal(workspaceResponse.status,201,"Owner workspace response should create a workspace; UI: "+(await evaluate(cdp,"document.body.innerText")).slice(-500));
     await requireDom(cdp,"new owner navigation after signup","document.querySelector('.real-owner-nav')");
+    await poll("owner workspace loaded only after verification",()=>responses.some(r=>ownerChunk(r)&&r.status===200));
+    assert.equal(responses.filter(deferredOwnerRoute).length,0,"Default services should not load other owner pages");
     await button(cdp,"Обзор");
+    await poll("overview loaded on demand",()=>responses.some(r=>/^\/assets\/RealOwnerOverviewPage-[^/]+\.js$/.test(r.path)&&r.status===200));
     await requireDom(cdp,"new owner workspace appears after signup",
       "document.querySelector('[data-component=PageHeader]')?.innerText.includes("+JSON.stringify(onboardingOrganization)+") && document.querySelector('.list-items')?.innerText.includes("+JSON.stringify(onboardingLocation)+")");
     const onboardingRows=await pool.query(
