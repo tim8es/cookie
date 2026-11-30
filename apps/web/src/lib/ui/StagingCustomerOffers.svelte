@@ -109,6 +109,9 @@
       if (Date.now() / 1000 >= session.expiresAtUnixSeconds) { onUnauthorized(); return; }
       if (!receipt || sessionStorage.getItem(storageKey) !== key) {
         recoveryMessage = "Сервер не подтвердил исходную операцию. Не создавайте новую запись; повторите проверку или обратитесь в салон.";
+        // Positive-only recovery cannot distinguish denial from absence.
+        // Revalidate access without clearing the unresolved marker.
+        await refresh();
         return;
       }
       clearPending();
@@ -143,6 +146,10 @@
     } else if (result.phase === "denied") {
       clearPending();
       onUnauthorized();
+    } else if (result.phase === "error" && result.reason === "outcome-unknown" && !result.retryable) {
+      // A rejected replay cannot disprove the original commit. Keep its
+      // marker and revalidate the current protected customer context.
+      void refresh();
     }
   }
   function receiptPrice(value: string): string {

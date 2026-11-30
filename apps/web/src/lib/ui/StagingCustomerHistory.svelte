@@ -220,6 +220,9 @@
       } else {
         uncertain = true;
         message = "Результат отмены не подтверждён. Повторите исходный запрос или проверьте статус в списке.";
+        // A denied retry can mean the customer context has been revoked.
+        // Keep the original key until the authoritative history is checked.
+        if (reason instanceof CancellationError && reason.reason === "denied") await refresh();
       }
     } finally { if (mounted) cancellationBusy = false; }
   }
