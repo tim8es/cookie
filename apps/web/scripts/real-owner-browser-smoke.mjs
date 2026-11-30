@@ -1340,6 +1340,8 @@ async function main() {
     await evaluate(cdp,"(() => {const p=document.querySelector('[aria-label=\"Предпросмотр записи staging\"]');const s=p.querySelector('select');s.value=s.options[1].value;s.dispatchEvent(new Event('change',{bubbles:true}));const d=p.querySelector('input[type=date]');d.value="+JSON.stringify(date)+";d.dispatchEvent(new Event('change',{bubbles:true}));})()");
     await button(cdp,"Проверить слоты");
     await requireDom(cdp,"server calculated preview","document.body.innerText.includes('Найдено слотов: 29.')");
+    await requireDom(cdp,"schedule preview distinguishes visit and staff occupancy",
+      "(()=>{const rows=[...document.querySelectorAll('.availability-preview [data-slot-start]')];return rows.length===29&&rows.every(r=>r.querySelector('[data-slot-service]')?.textContent.includes('Услуга:')&&r.querySelector('[data-slot-occupancy]')?.textContent.includes('Мастер занят до:')&&r.dataset.slotEnd===r.dataset.slotOccupiedUntil);})()");
     assert.ok(responses.some(r=>r.status===200&&r.path.endsWith("/staging-availability")));
     await viewport(cdp,375,812);
     await checkWidth(cdp,"real availability 375px");
@@ -1517,6 +1519,8 @@ async function main() {
     await requireDom(cdp,"calendar receives server slots without overlap with the existing visit",
       "(()=>{const starts=[...document.querySelectorAll('.owner-calendar-availability [data-slot-start]')];const start=Date.parse("+JSON.stringify(date+"T06:00:00Z")+");const end=start+50*60000;return starts.length>0&&starts.every(s=>Date.parse(s.dataset.slotStart)>=end||Date.parse(s.dataset.slotOccupiedUntil)<=start);})()");
     assert.equal(responses.filter(r=>r.path.endsWith("/staging-availability")).length,availabilityReads+1);
+    await requireDom(cdp,"calendar preview exposes service end and occupancy separately",
+      "(()=>{const rows=[...document.querySelectorAll('.owner-calendar-availability [data-slot-start]')];return rows.length>0&&rows.every(r=>r.querySelector('[data-slot-service]')?.textContent.includes('Услуга:')&&r.querySelector('[data-slot-occupancy]')?.textContent.includes('Мастер занят до:'));})()");
     for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"calendar availability "+width+"px");

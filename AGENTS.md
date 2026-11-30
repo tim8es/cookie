@@ -59,3 +59,7 @@ Accepted product direction DEC-116 / REQ-068–072: support tabular salon config
 ## Design handoff — RC9.4 (2026-11-27)
 
 Owner requested that the RC9.4 visual reference and implementation instructions be stored in this repository for subsequent agents. Start with [design index](docs/design/README.md) and [RC9.4 handoff](docs/design/rc9.4/HANDOFF.md) before UI work. RC9.4 is the current visual candidate, not final Design Freeze or new F2 authorization. The existing ACCEPTED REQ/DEC/ADR, server authorization, configurable policies (#285), #203 and phase gates take precedence. Use shared typed Svelte components and canonical tokens; never copy fixture business logic or developer/demo UI into real routes. Coordinate UI foundation work with #338 and active PR #382; do not build a duplicate kit. Record visual and real API acceptance for the same commit. No public pilot, real PII, payments or production rollout without existing approvals.
+
+## Owner update — 2026-11-30: mandatory RC9.4 production UI parity (ACCEPTED)
+
+Production kuki must look like the RC9.4 concept, not an approximate redesign. Follow [mandatory production acceptance](docs/design/rc9.4/PRODUCTION_ACCEPTANCE.md) for every user-facing screen. A functional screen is not Done without visual and functional evidence against the reference in the real runtime; deviations require explicit owner approval. Preserve server contracts and security, synthetic-only development and phase/production gates. Coordinate existing #338/#203 and active UI PRs.
