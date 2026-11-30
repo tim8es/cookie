@@ -103,7 +103,17 @@ jobs:
       # Actual compiled API-mode + disposable PostgreSQL, separate from mock evidence.
       - name: Real owner browser E2E with PostgreSQL (synthetic signed proof)
         id: real_owner_browser
+        env:
+          RC94_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash scripts/ci/f1-gates.sh real_owner
+      - name: Attach actual RC9.4 runtime visual evidence
+        if: ${{ always() && steps.real_owner_browser.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cookie-rc94-real-runtime-visual
+          path: apps/web/artifacts/real-runtime-visual/
+          if-no-files-found: error
+          retention-days: 7
       - name: Report exact commit and smoke result
         if: ${{ always() }}
         env:

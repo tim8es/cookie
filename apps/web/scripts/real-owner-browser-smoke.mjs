@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac, randomBytes, randomInt, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -156,6 +156,78 @@ async function viewport(cdp, width, height) {
   await cdp.send("Emulation.setDeviceMetricsOverride", {
     width, height, deviceScaleFactor: 1, mobile: false,
   });
+}
+
+// Evidence only: never compare synthetic rows to a reference with different
+// data or claim visual approval. Capture only checked, synthetic real states.
+const visualDir = resolve("apps/web/artifacts/real-runtime-visual");
+const visualWidths = [[320,568],[375,812],[768,900],[1366,900],[1440,900]];
+const visualStates = {
+  "B-01-role-choice": { screen:"B-01", actor:"anonymous", state:"role-choice" },
+  "B-03-empty-day": { screen:"B-03", actor:"owner", state:"authorized-empty-day" },
+  "B-04-month": { screen:"B-04", actor:"owner", state:"authorized-month-summary" },
+  "B-06-service-directory": { screen:"B-06", actor:"owner", state:"populated-directory" },
+  "B-07-staff-directory": { screen:"B-07", actor:"owner", state:"populated-directory" },
+  "B-08-published-schedule": { screen:"B-08", actor:"owner", state:"published-shift" },
+  "B-09-location-directory": { screen:"B-09", actor:"owner", state:"populated-directory" },
+  "C-06-confirmed": { screen:"C-06", actor:"customer", state:"server-confirmed-staging" },
+};
+const visualRecords = [];
+
+async function captureRealVisual(cdp, key) {
+  assert.ok(Object.hasOwn(visualStates,key),"Unknown visual evidence state");
+  const previous = await evaluate(cdp,"({width:innerWidth,height:innerHeight,x:scrollX,y:scrollY})");
+  try {
+    for (const [width,height] of visualWidths) {
+      await viewport(cdp,width,height);
+      const metadata = await evaluate(cdp,`(async()=>{
+        window.scrollTo(0,0);
+        await document.fonts.ready;
+        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        return {width:innerWidth,height:innerHeight,dpr:devicePixelRatio,
+          locale:navigator.language,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,
+          colorScheme:matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light",
+          fontFamily:getComputedStyle(document.body).fontFamily,
+          route:location.pathname};
+      })()`);
+      assert.equal(metadata.width,width);
+      assert.equal(metadata.height,height);
+      assert.equal(metadata.dpr,1);
+      await checkWidth(cdp,"real visual "+key+" "+width);
+      const screenshot=await cdp.send("Page.captureScreenshot",{
+        format:"png",fromSurface:true,captureBeyondViewport:false,
+      });
+      const png=Buffer.from(screenshot.data,"base64");
+      assert.ok(png.length>1500,"Empty screenshot "+key);
+      assert.equal(png.readUInt32BE(16),width);
+      assert.equal(png.readUInt32BE(20),height);
+      const file=key+"-"+width+".png";
+      assert.ok(!visualRecords.some(r=>r.file===file),"Duplicate evidence "+file);
+      writeFileSync(join(visualDir,file),png);
+      // Strip arbitrary paths/query/hash: known route names only, no IDs.
+      const route=metadata.route;
+      delete metadata.route;
+      const publicRoute=["/","/overview","/calendar","/services","/staff","/schedule","/locations"].includes(route)?route:"other";
+      visualRecords.push({key,...visualStates[key],route:publicRoute,file,...metadata,
+        actual:"CAPTURED",reference:"NOT RUN",diff:"NOT RUN",visualAcceptance:"NOT RUN"});
+    }
+  } finally {
+    await viewport(cdp,previous.width,previous.height);
+    await evaluate(cdp,"window.scrollTo("+previous.x+","+previous.y+")");
+  }
+}
+
+async function writeRealVisualManifest(cdp) {
+  assert.equal(visualRecords.length,Object.keys(visualStates).length*visualWidths.length);
+  for (const key of Object.keys(visualStates)) {
+    assert.deepEqual(visualRecords.filter(r=>r.key===key).map(r=>r.width),visualWidths.map(v=>v[0]));
+  }
+  const browser=await cdp.send("Browser.getVersion");
+  writeFileSync(join(visualDir,"manifest.json"),JSON.stringify({
+    sourceHead:process.env.RC94_SOURCE_HEAD??null,testedSha:process.env.GITHUB_SHA??null,
+    browser:browser.product,mode:"real-compiled-synthetic-postgresql",
+    referenceRevision:"RC9.4",visualAcceptance:"NOT RUN",records:visualRecords,
+  },null,2)+"\n");
 }
 
 async function load(cdp, origin, proof, previous) {
@@ -533,6 +605,8 @@ async function main() {
     });
     await viewport(cdp, 375, 812);
 
+    rmSync(visualDir,{recursive:true,force:true});
+    mkdirSync(visualDir,{recursive:true});
     let script = await load(cdp, origin, "", undefined);
     await requireDom(cdp, "self-service role selection before authentication",
       "document.body.innerText.includes('Вход и регистрация') && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Я представляю бизнес') && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Я клиент')");
@@ -548,6 +622,7 @@ async function main() {
     }
     await viewport(cdp,375,812);
 
+    await captureRealVisual(cdp,"B-01-role-choice");
     await benchmarkColdStart(cdp, "anonymous-auth",
       "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Я представляю бизнес'&&!b.disabled) && !document.querySelector('.real-owner-nav')",
       "/v1/auth/methods");
@@ -929,6 +1004,7 @@ async function main() {
       await checkLabeledControls(cdp,"RC9.4 service directory "+width+"px");
     }
     await viewport(cdp,375,812);
+    await captureRealVisual(cdp,"B-06-service-directory");
     const initialBuffer = await pool.query("SELECT post_service_buffer_minutes FROM cookie_catalog.services WHERE tenant_id=$1::uuid", [owner.tenantId]);
     assert.deepEqual(initialBuffer.rows, [{post_service_buffer_minutes:15}]);
     await button(cdp, "Филиалы");
@@ -965,11 +1041,13 @@ async function main() {
       await checkLabeledControls(cdp,"RC9.4 location directory "+width+"px");
     }
     await viewport(cdp,375,812);
+    await captureRealVisual(cdp,"B-09-location-directory");
     await requireOverview(cdp);
     await fill(cdp, ".owner-day-overview select", locationId, "change");
     await requireDom(cdp, "selected branch day loaded from API",
       "document.querySelector('.owner-day-overview select')?.value==="+JSON.stringify(locationId)+" && document.querySelector('.owner-day-overview [data-component=MetricStrip]') && document.querySelector('.owner-day-overview')?.innerText.includes('На сегодня записей нет.')");
     await checkWidth(cdp, "real overview 375px");
+    await captureRealVisual(cdp,"B-03-empty-day");
     await button(cdp, "Весь календарь");
     await requireDom(cdp, "overview shortcut preserves selected branch",
       "document.querySelector('.owner-calendar select')?.value==="+JSON.stringify(locationId)+" && document.querySelector('.owner-calendar input[type=date]')?.disabled===false");
@@ -1013,6 +1091,7 @@ async function main() {
       await checkLabeledControls(cdp,"RC9.4 staff directory "+width+"px");
     }
     await viewport(cdp,375,812);
+    await captureRealVisual(cdp,"B-07-staff-directory");
     await button(cdp, "Услуги");
     await requireDom(cdp, "service edit button", "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Service')");
     await button(cdp, "Изменить");
@@ -1252,6 +1331,7 @@ async function main() {
       await checkLabeledControls(cdp,"RC9.4 schedule directory "+width+"px");
     }
     await viewport(cdp,375,812);
+    await captureRealVisual(cdp,"B-08-published-schedule");
     const shifts = await pool.query("SELECT id::text,active FROM cookie_scheduling.shift_windows WHERE tenant_id=$1::uuid",[owner.tenantId]);
     assert.equal(shifts.rowCount,1);
     assert.equal(shifts.rows[0].active,true);
@@ -1481,6 +1561,7 @@ async function main() {
       await checkWidth(cdp,"real owner month "+width+"px");
       await checkLabeledControls(cdp,"real owner month "+width+"px");
     }
+    await captureRealVisual(cdp,"B-04-month");
     await evaluate(cdp,"document.querySelector("+JSON.stringify(monthCell)+").click()");
     await requireDom(cdp,"month drilldown loads authorized day",
       "document.querySelector('.owner-calendar input[type=date]')?.value==="+JSON.stringify(date)+" && !!document.querySelector('[data-booking-id="+JSON.stringify(bookingId)+"]') && !document.querySelector('.owner-month-calendar')");
@@ -1560,6 +1641,7 @@ async function main() {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"confirmed customer booking "+width+"px");
     }
+    await captureRealVisual(cdp,"C-06-confirmed");
     // Independent real-browser customer reschedule path: the same Confirmed
     // Booking changes only its UTC minute, not ID, service/staff/location,
     // price snapshot, or customer. All evidence is from live PostgreSQL.
@@ -2361,6 +2443,7 @@ async function main() {
         "!document.querySelector('.real-owner-nav, form')");
     }
     assert.deepEqual(unavailableApiRequests, [], "Unpublished salon URL triggered authenticated API");
+    await writeRealVisualManifest(cdp);
     console.log("PASS integrated real owner/customer browser: direct owner routes and history navigation, fresh protected reads and fail-closed revocation, Overview + Location + Service create/edit + Staff + ShiftPlan, staging activation/publication, real client catalog and opt-in Booking, PostgreSQL restart persistence, logout and 4 viewports.");
   } finally {
     if (cdp) cdp.close();
