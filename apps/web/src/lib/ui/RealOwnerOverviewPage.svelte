@@ -7,7 +7,7 @@
   import OwnerReadPlaceholder from "./OwnerReadPlaceholder.svelte";
   import OwnerDayOverview from "./OwnerDayOverview.svelte";
   import { Button } from "../components/ui/button/index.js";
-  import { discoverAuthMethods } from "../identity-auth.js";
+  import { discoverAuthMethods, type AuthMethods } from "../identity-auth.js";
   import type { VerifiedOwnerSession } from "../owner-auth";
   import {
     WorkspaceOverviewFailure,
@@ -16,6 +16,7 @@
 
   export let session: VerifiedOwnerSession;
   export let reads: OwnerReads;
+  export let takeInitialOverviewMethods: (session: VerifiedOwnerSession) => AuthMethods | undefined = () => undefined;
   export let onOpenLocations: () => void;
   export let onOpenServices: () => void;
   export let onOpenStaff: () => void;
@@ -82,9 +83,15 @@
 
   onMount(() => {
     void refresh();
-    void discoverAuthMethods()
-      .then((methods) => (stagingCustomerEnabled = methods.stagingCustomerEnrollment))
-      .catch(() => undefined);
+    const initial = takeInitialOverviewMethods(session);
+    if (initial) {
+      // Public discovery only, never authority for enrollment or data access.
+      stagingCustomerEnabled = initial.stagingCustomerEnrollment;
+    } else {
+      void discoverAuthMethods()
+        .then((methods) => (stagingCustomerEnabled = methods.stagingCustomerEnrollment))
+        .catch(() => undefined);
+    }
     return () => {
       requestNumber++;
     };

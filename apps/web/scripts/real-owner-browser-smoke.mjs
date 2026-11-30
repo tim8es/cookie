@@ -211,6 +211,15 @@ async function benchmarkColdStart(cdp, surface, condition, requiredPath) {
         jsDecodedBytes: js.reduce((sum,r)=>sum+r.decodedBodySize,0),
         jsCount: js.length,
         apiCount: api.length,
+        authMethodsCount: api.filter(r=>new URL(r.name).pathname==="/v1/auth/methods").length,
+        browserSessionCount: api.filter(r=>new URL(r.name).pathname==="/v1/auth/browser-session").length,
+        identityAccountCount: api.filter(r=>new URL(r.name).pathname.startsWith("/v1/auth/identity/")).length,
+        contextCount: api.filter(r=>new URL(r.name).pathname.endsWith("/session-context")).length,
+        otherApiCount: api.filter(r=>{
+          const path=new URL(r.name).pathname;
+          return path!=="/v1/auth/methods" && path!=="/v1/auth/browser-session" &&
+            !path.startsWith("/v1/auth/identity/") && !path.endsWith("/session-context");
+        }).length,
       };
     };
     requestAnimationFrame(check);
@@ -241,6 +250,9 @@ async function benchmarkColdStart(cdp, surface, condition, requiredPath) {
         readyMs:stats("readyMs"), fcpMs:stats("fcpMs"),
         jsTransferBytes:stats("jsTransferBytes"), jsDecodedBytes:stats("jsDecodedBytes"),
         jsCount:stats("jsCount"), apiCount:stats("apiCount"),
+        authMethodsCount:stats("authMethodsCount"), browserSessionCount:stats("browserSessionCount"),
+        identityAccountCount:stats("identityAccountCount"), contextCount:stats("contextCount"),
+        otherApiCount:stats("otherApiCount"),
       }));
     }
   } finally {
@@ -606,6 +618,15 @@ async function main() {
       "!!document.querySelector('.real-owner-nav') && document.querySelector('[data-component=PageHeader]')?.innerText.includes("+JSON.stringify(onboardingOrganization)+") && document.querySelector('.list-items')?.innerText.includes("+JSON.stringify(onboardingLocation)+")",
       "/session-context");
     assert.equal(await evaluate(cdp,"performance.getEntriesByType('resource').some(r=>/RealOwnerServicesPage-[^/]+\\.js$/.test(r.name))"),false,"Cold overview must not download the services page");
+    await requireDom(cdp,"restored overview retains advertised staging link",
+      "!!document.querySelector('[aria-label=\"Клиентский тест staging\"] a')");
+    assert.equal(await evaluate(cdp,"performance.getEntriesByType('resource').filter(r=>new URL(r.name).pathname==='/v1/auth/methods').length"),1,"Immediate restored overview must reuse the public methods read");
+    const methodsBeforeRevisit=responses.filter(r=>r.path==="/v1/auth/methods").length;
+    await button(cdp,"Услуги");
+    await requireDom(cdp,"services opened after cold overview","location.pathname==='/services' && !!document.querySelector('.owner-form')");
+    await button(cdp,"Обзор");
+    await poll("overview revisit refreshes public methods",()=>responses.filter(r=>r.path==="/v1/auth/methods").length>methodsBeforeRevisit);
+    await requireDom(cdp,"overview revisit staging link restored","!!document.querySelector('[aria-label=\"Клиентский тест staging\"] a')");
     await button(cdp, "Сменить кабинет");
     await requireDom(cdp, "returned to identity chooser without sign-in",
       "document.body.innerText.includes('Настройте kuki') && !document.querySelector('.real-owner-nav')");

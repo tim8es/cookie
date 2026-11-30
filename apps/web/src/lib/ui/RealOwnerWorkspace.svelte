@@ -5,6 +5,7 @@
   import type { Screen } from "../navigation";
   import type { OwnerCalendarVisitTarget } from "../owner-calendar-api";
   import { ownerRouteLoaders } from "../owner-route-loaders";
+  import type { AuthMethods } from "../identity-auth";
   import PageHeader from "../components/rhythm/PageHeader.svelte";
   import RealOwnerUnavailablePage from "./RealOwnerUnavailablePage.svelte";
   import { Button } from "../components/ui/button/index.js";
@@ -14,6 +15,8 @@
   export let onNavigate: (next: Screen) => void;
   export let onAccessDenied: (session: VerifiedOwnerSession) => void;
   export let onOperationLock: (session: VerifiedOwnerSession, locked: boolean) => void = () => {};
+
+  export let takeInitialOverviewMethods: (session: VerifiedOwnerSession) => AuthMethods | undefined = () => undefined;
 
   let overviewCalendarLocation = "";
   let overviewVisit: OwnerCalendarVisitTarget | undefined;
@@ -40,6 +43,7 @@
     <svelte:component this={module.default}
       {session}
       {reads}
+      {takeInitialOverviewMethods}
       onOpenLocations={() => onNavigate("locations")}
       onOpenServices={() => onNavigate("services")}
       onOpenStaff={() => onNavigate("staff")}
