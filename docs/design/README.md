@@ -24,3 +24,7 @@ GitHub displays HTML source; clone the branch and open the files locally (or run
 4. D5: F2 extensions only when existing scope/dependencies permit. D7: independent visual/functional acceptance against actual implementation on the same SHA.
 
 See HANDOFF.md for gates; don't promote historical prototype PASS to runtime PASS. The full original archive, prior RC9.3 source, original QA scripts and screenshots remain in the project library. The reference HTML, contracts, token snapshot, launcher, raw JSON reports and copy audit are stored here byte-for-byte. See VERIFICATION.md for provenance and exact remaining limitations.
+
+## Owner update — 2026-11-30 (ACCEPTED)
+
+RC9.4 is now the mandatory production visual baseline, not an optional design suggestion. See [production acceptance](rc9.4/PRODUCTION_ACCEPTANCE.md) for screen-level DoD, evidence and visual regression gate requirements. This does not constitute Design Freeze or authorize new phase/production scope.
