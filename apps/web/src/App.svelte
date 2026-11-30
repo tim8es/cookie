@@ -12,7 +12,7 @@
     type VerifiedCustomerSession,
     type VerifiedOwnerSession,
   } from "./lib/owner-auth";
-  import { canRetainGlobalIdentity, watchBrowserIdentitySession, type IdentityAuthSession } from "./lib/identity-auth";
+  import { canRetainGlobalIdentity, watchBrowserIdentitySession, type IdentityAuthSession, type AuthMethods } from "./lib/identity-auth";
   import { writeLogoutPending, writeWorkspaceHint } from "./lib/workspace-hint";
   import "./styles.css";
   import "./visual-system.css";
@@ -25,6 +25,7 @@
     ? defaultOwnerScreen
     : ownerScreenFromPath(window.location.pathname) ?? defaultOwnerScreen;
   let ownerSession: VerifiedOwnerSession | null = null;
+  let initialOverviewMethods: AuthMethods | undefined;
   let ownerOperationLocked = false;
   let lockedOwnerHref = "";
   let customerSession: VerifiedCustomerSession | null = null;
@@ -86,6 +87,14 @@
   }
 
   $: if (!ownerSession && ownerOperationLocked) clearOwnerOperationLock();
+  $: if (!ownerSession || screen !== "home") initialOverviewMethods = undefined;
+
+  function takeInitialOverviewMethods(session: VerifiedOwnerSession): AuthMethods | undefined {
+    if (ownerSession !== session || screen !== "home") return undefined;
+    const methods = initialOverviewMethods;
+    initialOverviewMethods = undefined;
+    return methods;
+  }
 
   function navigateOwner(next: Screen): void {
     if (!verifiedOwner || (ownerOperationLocked && next !== screen)) return;
@@ -138,7 +147,7 @@
     }, window, document);
   }
 
-  function acceptOwnerSession(session: VerifiedOwnerSession): void {
+  function acceptOwnerSession(session: VerifiedOwnerSession, initialMethods?: AuthMethods): void {
     identityForSwitch = null;
     customerSession = null;
     customerAuthNotice = "";
@@ -146,6 +155,7 @@
     ownerSession = session;
     ownerAuthPhase = "verified";
     syncOwnerLocation(true);
+    initialOverviewMethods = screen === "home" ? initialMethods : undefined;
     // Start the selected page in parallel with the session-keyed workspace.
     // No API data is loaded until that workspace mounts with verified reads.
     prepareOwnerRoute(screen);
@@ -343,7 +353,7 @@
           {#await import("./lib/ui/RealOwnerWorkspace.svelte")}
             <p class="card" role="status">Загружаем кабинет салона…</p>
           {:then module}
-            <svelte:component this={module.default} session={ownerSession} {screen} onNavigate={navigateOwner} onAccessDenied={denyOwnerSession} onOperationLock={setOwnerOperationLock} />
+            <svelte:component this={module.default} session={ownerSession} {screen} onNavigate={navigateOwner} onAccessDenied={denyOwnerSession} onOperationLock={setOwnerOperationLock} {takeInitialOverviewMethods} />
           {:catch}
             <section class="card">
               <p role="alert">Не удалось загрузить кабинет салона.</p>
