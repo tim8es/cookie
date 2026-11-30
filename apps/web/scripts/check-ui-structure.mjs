@@ -70,8 +70,19 @@ for (const path of ["OnboardingScreen.svelte", "OwnerOverview.svelte", "BookingF
   assert.ok(existsSync(join(root, "lib/ui", path)), `Missing presentational screen: ${path}`);
 }
 const runtime = read("App.svelte");
-assert.match(runtime, /<RealOwnerWorkspace\b/, "Runtime must compose the real owner workspace");
-assert.match(runtime, /<StagingCustomerGate\b/, "Runtime must compose the real customer workspace");
+// The owner workspace is now deferred until a verified session exists.
+// Require the actual composition, not just a reference to its filename.
+const ownerComposition = runtime.match(/\{:else if verifiedOwner && ownerSession\}\s*\{#key ownerSession\}\s*\{#await import\("\.\/lib\/ui\/RealOwnerWorkspace\.svelte"\)\}[\s\S]*?\{:then module\}\s*(<svelte:component\b[^>]*\/>)[\s\S]*?\{\/await\}\s*\{\/key\}/);
+assert.ok(ownerComposition, "Runtime must lazily compose the real owner workspace inside the verified session guard");
+for (const binding of [
+  "this={module.default}", "session={ownerSession}", "{screen}",
+  "onNavigate={navigateOwner}", "onAccessDenied={denyOwnerSession}",
+  "onOperationLock={setOwnerOperationLock}",
+]) {
+  assert.ok(ownerComposition[1].includes(binding), "Real owner workspace must preserve binding: " + binding);
+}
+assert.doesNotMatch(runtime, /<RealOwnerWorkspace\b/, "Runtime must not eagerly mount the owner workspace");
+assert.match(runtime, /\{#await import\("\.\/lib\/ui\/StagingCustomerGate\.svelte"\)\}/, "Runtime must lazily compose the real customer workspace");
 assert.match(runtime, /<IdentityAuthGate\b/, "Runtime must compose the self-service identity gate");
 assert.doesNotMatch(runtime, /createCookieUiApi|LegacyFixture|MockCookieApi|<DemoFooter\b/, "Runtime must not orchestrate the old mock");
 const app = read("LegacyFixture.svelte");

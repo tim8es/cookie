@@ -1,18 +1,37 @@
 <script lang="ts">
   import { ArrowUpRight, CalendarDays, Check, Clock3, LayoutDashboard, MapPin, Menu, Palette, Scissors, UsersRound } from "@lucide/svelte";
   import { screens, type Screen } from "../navigation";
+  import PopoverMenu from "../components/rhythm/PopoverMenu.svelte";
+  import type { MenuOption } from "../components/rhythm/contracts";
 
   export let screen: Screen;
   export let stepCount: number;
   export let realOwner = false;
+  export let navigationLocked = false;
   export let onNavigate: (next: Screen) => void;
+  export let organizationName: string | undefined = undefined;
+  export let onLogout: (() => void) | undefined = undefined;
+  export let onSwitchAccount: (() => void) | undefined = undefined;
+
+  $: accountItems = [
+    ...(onSwitchAccount && !navigationLocked ? [{ id: "switch", label: "Сменить кабинет" }] : []),
+    { id: "logout", label: "Выйти" },
+  ] satisfies MenuOption[];
 
   let moreOpen = false;
   function navigate(next: Screen): void {
+    if (navigationLocked && next !== screen) return;
     moreOpen = false;
     onNavigate(next);
   }
 </script>
+
+{#snippet workspaceAccount()}
+  <div class="workspace-account" data-component="WorkspaceAccount">
+    <PopoverMenu label={organizationName || "Кабинет салона"} items={accountItems}
+      onSelect={(id) => id === "switch" ? onSwitchAccount?.() : onLogout?.()} />
+  </div>
+{/snippet}
 
 <aside class="sidebar" class:real-owner-nav={realOwner} aria-label="Главная навигация">
   <div class="brand">
@@ -27,7 +46,7 @@
   <nav class="nav-links" aria-label="Разделы kuki">
     {#each screens as item (item.id)}
       <button type="button" data-screen={item.id} class:active={screen === item.id}
-        onclick={() => navigate(item.id)}
+        onclick={() => navigate(item.id)} disabled={navigationLocked && item.id !== screen}
         aria-current={screen === item.id ? "page" : undefined}>
         <span class="nav-glyph" aria-hidden="true">
           {#if item.id === "home"}
@@ -54,13 +73,13 @@
   </nav>
 
   <nav class="mobile-nav" aria-label="Основные разделы">
-    <button type="button" data-screen="home" class:active={screen === "home"} aria-current={screen === "home" ? "page" : undefined} onclick={() => navigate("home")}>
+    <button type="button" data-screen="home" class:active={screen === "home"} aria-current={screen === "home" ? "page" : undefined} onclick={() => navigate("home")} disabled={navigationLocked && screen !== "home"}>
       <LayoutDashboard size={20} aria-hidden="true"/><span>Обзор</span>
     </button>
-    <button type="button" data-screen="calendar" class:active={screen === "calendar"} aria-current={screen === "calendar" ? "page" : undefined} onclick={() => navigate("calendar")}>
+    <button type="button" data-screen="calendar" class:active={screen === "calendar"} aria-current={screen === "calendar" ? "page" : undefined} onclick={() => navigate("calendar")} disabled={navigationLocked && screen !== "calendar"}>
       <CalendarDays size={20} aria-hidden="true"/><span>Календарь</span>
     </button>
-    <button type="button" data-screen="booking" class:active={screen === "booking"} aria-current={screen === "booking" ? "page" : undefined} onclick={() => navigate("booking")}>
+    <button type="button" data-screen="booking" class:active={screen === "booking"} aria-current={screen === "booking" ? "page" : undefined} onclick={() => navigate("booking")} disabled={navigationLocked && screen !== "booking"}>
       <ArrowUpRight size={20} aria-hidden="true"/><span>Запись</span>
     </button>
     <button type="button" class:active={moreOpen || ["services", "staff", "schedule", "locations", "appearance"].includes(screen)}
@@ -71,8 +90,9 @@
   {#if moreOpen}
     <nav class="mobile-more-panel" id="mobile-more-panel" aria-label="Дополнительные разделы">
       {#each screens.filter((item) => ["services", "staff", "schedule", "locations", "appearance"].includes(item.id)) as item (item.id)}
-        <button type="button" data-screen={item.id} aria-current={screen === item.id ? "page" : undefined} onclick={() => navigate(item.id)}>{item.label}</button>
+        <button type="button" data-screen={item.id} aria-current={screen === item.id ? "page" : undefined} onclick={() => navigate(item.id)} disabled={navigationLocked && item.id !== screen}>{item.label}</button>
       {/each}
+      {#if realOwner && onLogout}{@render workspaceAccount()}{/if}
     </nav>
   {/if}
 
@@ -89,10 +109,12 @@
       </div>
       <p>{stepCount === 5 ? "Все шаги демонстрации выполнены" : "Добавьте услуги, команду и расписание"}</p>
     </div>
-    {/if}
     <div class="workspace-identity">
       <span class="identity-avatar" aria-hidden="true"><Check size={16}/></span>
-      <div><strong>{realOwner ? "Кабинет владельца" : "Демо-пространство"}</strong><small>{realOwner ? "Серверные данные" : "Локальные данные"}</small></div>
+      <div><strong>Демо-пространство</strong><small>Локальные данные</small></div>
     </div>
+    {:else if onLogout}
+      {@render workspaceAccount()}
+    {/if}
   </div>
 </aside>

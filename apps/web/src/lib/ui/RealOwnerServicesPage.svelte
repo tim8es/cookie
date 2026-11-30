@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { Plus } from "@lucide/svelte";
+  import ActionButton from "../components/rhythm/ActionButton.svelte";
+  import PageHeader from "../components/rhythm/PageHeader.svelte";
+  import { onMount, tick } from "svelte";
+  import RecordRow from "../components/rhythm/RecordRow.svelte";
+  import EmptyState from "../components/rhythm/EmptyState.svelte";
+  import Segment from "../components/rhythm/Segment.svelte";
+  import ThemeScope from "../components/rhythm/ThemeScope.svelte";
+  import { Input } from "../components/ui/input/index.js";
   import type { OwnerReads } from "../owner-reads";
   import OwnerReadPlaceholder from "./OwnerReadPlaceholder.svelte";
   import { Button } from "../components/ui/button/index.js";
@@ -9,6 +17,7 @@
     createRealService,
     editRealService,
     ServiceApiFailure,
+    serviceSaveIsUncertain,
     type RealService,
   } from "../services-api";
   import ServiceForm from "./ServiceForm.svelte";
@@ -17,7 +26,27 @@
   export let session: VerifiedOwnerSession;
   export let reads: OwnerReads;
 
+  let editor: ServiceForm | undefined;
+
   let services: RealService[] = [];
+  let query = "";
+  let status: "all" | "active" | "draft" = "all";
+  const statusOptions = [
+    { id: "all", label: "Все" },
+    { id: "active", label: "Активные" },
+    { id: "draft", label: "Черновики" },
+  ];
+  $: normalizedQuery = query.trim().toLocaleLowerCase("ru-RU");
+  $: visibleServices = services.filter(service =>
+    (status === "all" || service.active === (status === "active")) &&
+    service.displayName.toLocaleLowerCase("ru-RU").includes(normalizedQuery));
+  function selectStatus(id: string): void {
+    if (id === "all" || id === "active" || id === "draft") status = id;
+  }
+  function clearFilters(): void {
+    query = "";
+    status = "all";
+  }
   let loading = true;
   let loaded = false;
   let saving = false;
@@ -31,9 +60,12 @@
   let stale = false;
   let uncertain = false;
 
-  function catalogPrice(kopecks: number): string {
-    return new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(kopecks / 100);
-  }
+  const priceFormatter = new Intl.NumberFormat("ru-RU", {
+    style: "currency",
+    currency: "RUB",
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
 
   function description(reason: unknown): string {
     if (reason instanceof ServiceApiFailure) {
@@ -92,6 +124,7 @@
     stale = false;
     saveError = "";
     notice = "";
+    void tick().then(() => editor?.focusName());
   }
 
   function resetForm(): void {
@@ -150,11 +183,12 @@
       reads.staff.invalidate();
       reads.invalidateCalendars();
       reads.shifts.invalidate();
-      saveError = description(reason);
-      stale = reason instanceof ServiceApiFailure &&
+      uncertain = serviceSaveIsUncertain(uncertain, reason);
+      stale = !uncertain && reason instanceof ServiceApiFailure &&
         (reason.reason === "stale-revision" || reason.reason === "draft-unavailable");
-      uncertain = !(reason instanceof ServiceApiFailure) ||
-        reason.reason === "unavailable" || reason.reason === "invalid-response";
+      saveError = uncertain
+        ? "Результат исходного сохранения не подтверждён. Повторите запрос с прежними параметрами."
+        : description(reason);
     } finally {
       saving = false;
     }
@@ -165,13 +199,19 @@
   });
 </script>
 
-<div class="section-head">
-  <div>
-    <span class="eyebrow">kuki / ЗАЩИЩЁННЫЙ КАБИНЕТ</span>
-    <h1>Услуги салона</h1>
-    <p>Изменения сохраняются в PostgreSQL. Новые услуги — черновики до публикации.</p>
-  </div>
-</div>
+<PageHeader title="Услуги салона" organization={session.organizationName}
+  description="Новые услуги доступны клиентам после публикации.">
+  {#snippet secondaryActions()}
+    <ActionButton onclick={() => void refresh()} disabled={loading || saving}>Обновить</ActionButton>
+  {/snippet}
+  {#snippet primaryAction()}
+    {#if loaded && !editing && !uncertain && !stale}
+      <ActionButton tone="primary" onclick={() => editor?.focusName()} disabled={loading || saving}>
+        <Plus size={17} aria-hidden="true" />Новая услуга
+      </ActionButton>
+    {/if}
+  {/snippet}
+</PageHeader>
 
 {#if readError}
   <div class="alert-error" role="alert">
@@ -189,34 +229,52 @@
 <div class="workspace-grid">
   <section class="card">
     <div class="card-title">
-      <div><span class="eyebrow">КАТАЛОГ</span><h2>Сохранённые услуги</h2></div>
-      <Button type="button" variant="outline" onclick={() => void refresh()} disabled={loading || saving}>Обновить</Button>
+      <h2>Сохранённые услуги</h2>
+      {#if loaded && !loading}<span class="counter-pill">{services.length}</span>{/if}
     </div>
-    {#if loading && !loaded}
-      <OwnerReadPlaceholder label="Загружаем услуги с сервера…" />
-    {:else if loaded && services.length === 0}
-      <div class="empty-mini"><strong>Услуг пока нет</strong><p>Создайте первый черновик.</p></div>
-    {:else if loaded}
-      <div class="list-items">
-        {#each services as service (service.id)}
-          <div class="entity-row">
-            <span class="service-tile" aria-hidden="true">✳</span>
-            <div class="entity-text">
-              <strong>{service.displayName}</strong>
-              <small>{service.durationMinutes} мин · {service.active ? "Активна" : "Черновик"}</small>
-              <small>Буфер: {service.postServiceBufferMinutes} мин</small>
-            </div>
-            <strong class="price-label">{catalogPrice(service.basePriceKopecks)}</strong>
-            {#if !service.active}
-              <Button type="button" variant="outline" size="sm" disabled={saving || uncertain || loading} onclick={() => startEdit(service)}>Изменить</Button>
-            {/if}
+    <ThemeScope>
+      {#if loading}
+        <OwnerReadPlaceholder label="Загружаем услуги с сервера…" />
+      {:else if loaded && services.length === 0}
+        <EmptyState title="Услуг пока нет" description="Создайте первый черновик."
+          actionLabel={!saving && !uncertain && !stale && !editing ? "Добавить услугу" : undefined}
+          onAction={() => editor?.focusName()} />
+      {:else if loaded}
+        <div class="rhythm-stack service-directory" aria-label="Фильтры услуг">
+          <label class="field">Поиск услуг
+            <Input type="search" bind:value={query} placeholder="Название услуги" />
+          </label>
+          <Segment label="Статус услуги" options={statusOptions} selected={status} onSelect={selectStatus} />
+          <p class="rhythm-muted" role="status">Найдено: {visibleServices.length} из {services.length}</p>
+        </div>
+        {#if visibleServices.length === 0}
+          <EmptyState title="Услуги не найдены" description="Измените поиск или статус."
+            actionLabel="Сбросить фильтры" onAction={clearFilters} />
+        {:else}
+          <div class="list-items" aria-label="Сохранённые услуги">
+            {#each visibleServices as service (service.id)}
+              <RecordRow record={{
+                title: service.displayName,
+                subtitle: service.durationMinutes + " мин · " + (service.active ? "Активна" : "Черновик") + " · Буфер: " + service.postServiceBufferMinutes + " мин",
+                detail: priceFormatter.format(service.basePriceKopecks / 100),
+              }}>
+                {#snippet action()}
+                  {#if !service.active}
+                    <ActionButton disabled={saving || uncertain || loading}
+                      label={"Изменить услугу: " + service.displayName}
+                      onclick={() => startEdit(service)}>Изменить</ActionButton>
+                  {/if}
+                {/snippet}
+              </RecordRow>
+            {/each}
           </div>
-        {/each}
-      </div>
-    {/if}
+        {/if}
+      {/if}
+    </ThemeScope>
   </section>
   {#if loaded}
     <ServiceForm
+      bind:this={editor}
       serviceName={form.serviceName}
       serviceDuration={form.serviceDuration}
       servicePrice={form.servicePrice}

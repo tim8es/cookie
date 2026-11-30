@@ -23,6 +23,10 @@ The PostgreSQL integration and real Chromium smoke create synthetic stored
 Booking rows via trusted SQL fixtures ONLY, not a real booking action.
 This proves the read path, not booking creation or pilot acceptance.
 
+## RC9.4 extension candidate: owner month summary
+
+GET `/v1/organizations/:tenantId/owner-calendar-month?locationId=<uuid>&month=YYYY-MM` uses the same current owner and organization-scoped booking.read transaction. It returns locationId, month, timeZone and a complete ordered array of localDate/visits counts (28–31 rows), including zero days. All statuses count once by branch-local start date; carry-in records are assigned to day one. No booking/staff/customer identifiers or prices, no mutation or availability claim. Month drilldown loads the existing authorized day endpoint afresh. Month navigation does not alter the existing day/week API or 500-record limit. This is an engineering extension, subject to independent review and CI.
+
 ## F1 follow-up: explicit private-staging owner cancellation (#23, 2026-11-22)
 
 Calendar stays a protected owner read by default. With an additional explicit staging-publication mode and `COOKIE_STAGING_OWNER_CANCEL_CUTOFF_MINUTES` provided by the test operator (no default), the compiled runtime mounts GET `owner-calendar/cancellation/capability` and POST `owner-calendar/{bookingId}/cancel?locationId=...`. The feature is restricted to the *current verified organization owner*, current `booking.cancel` permission, and exact tenant/branch/Booking. A stale preflight is not authority: owner check is repeated inside the existing atomic business cancellation transaction alongside booking permission and staff lock; the explicit temporary cutoff is rechecked in the SQL UPDATE. The existing Booking is not recreated and no new publication grant is required. One acknowledged transaction commits `CancelledByBusiness`, audit, outbox and an actor-scoped idempotency receipt.

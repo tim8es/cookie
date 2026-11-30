@@ -3,12 +3,9 @@
   import { createOwnerReads } from "../owner-reads";
   import type { VerifiedOwnerSession } from "../owner-auth";
   import type { Screen } from "../navigation";
+  import type { OwnerCalendarVisitTarget } from "../owner-calendar-api";
   import RealOwnerServicesPage from "./RealOwnerServicesPage.svelte";
-  import RealOwnerStaffPage from "./RealOwnerStaffPage.svelte";
-  import RealOwnerLocationsPage from "./RealOwnerLocationsPage.svelte";
-  import RealOwnerSchedulePage from "./RealOwnerSchedulePage.svelte";
-  import RealOwnerCalendarPage from "./RealOwnerCalendarPage.svelte";
-  import RealOwnerOverviewPage from "./RealOwnerOverviewPage.svelte";
+  import PageHeader from "../components/rhythm/PageHeader.svelte";
   import RealOwnerUnavailablePage from "./RealOwnerUnavailablePage.svelte";
   import { Button } from "../components/ui/button/index.js";
 
@@ -16,7 +13,10 @@
   export let screen: Screen;
   export let onNavigate: (next: Screen) => void;
   export let onAccessDenied: (session: VerifiedOwnerSession) => void;
+  export let onOperationLock: (session: VerifiedOwnerSession, locked: boolean) => void = () => {};
 
+  let overviewCalendarLocation = "";
+  let overviewVisit: OwnerCalendarVisitTarget | undefined;
   const currentSession = session;
   const reads = createOwnerReads(
     currentSession,
@@ -25,33 +25,83 @@
   onDestroy(reads.close);
 </script>
 
+{#snippet loadFailure()}
+  <section class="card">
+    <p role="alert">Не удалось загрузить раздел.</p>
+    <Button type="button" variant="outline" onclick={() => window.location.reload()}>Перезагрузить страницу</Button>
+  </section>
+{/snippet}
+
 {#if screen === "home"}
-  <RealOwnerOverviewPage
-    {session}
-    {reads}
-    onOpenLocations={() => onNavigate("locations")}
-    onOpenServices={() => onNavigate("services")}
-    onOpenStaff={() => onNavigate("staff")}
-  />
+  {#await import("./RealOwnerOverviewPage.svelte")}
+    <PageHeader title="Обзор" organization={session.organizationName} />
+    <p class="card" role="status">Загружаем раздел…</p>
+  {:then module}
+    <svelte:component this={module.default}
+      {session}
+      {reads}
+      onOpenLocations={() => onNavigate("locations")}
+      onOpenServices={() => onNavigate("services")}
+      onOpenStaff={() => onNavigate("staff")}
+      onOpenCalendar={(locationId, visit) => { overviewCalendarLocation = locationId; overviewVisit = visit; onNavigate("calendar"); }}
+    />
+  {:catch}
+    <PageHeader title="Обзор" organization={session.organizationName} />
+    {@render loadFailure()}
+  {/await}
 {:else if screen === "services"}
   <RealOwnerServicesPage {session} {reads} />
 {:else if screen === "staff"}
-  <RealOwnerStaffPage {session} {reads} onOpenServices={() => onNavigate("services")} />
+  {#await import("./RealOwnerStaffPage.svelte")}
+    <PageHeader title="Мастера" organization={session.organizationName} />
+    <p class="card" role="status">Загружаем раздел…</p>
+  {:then module}
+    <svelte:component this={module.default} {session} {reads} onOpenServices={() => onNavigate("services")} />
+  {:catch}
+    <PageHeader title="Мастера" organization={session.organizationName} />
+    {@render loadFailure()}
+  {/await}
 {:else if screen === "locations"}
-  <RealOwnerLocationsPage {session} {reads} />
+  {#await import("./RealOwnerLocationsPage.svelte")}
+    <PageHeader title="Филиалы" organization={session.organizationName} />
+    <p class="card" role="status">Загружаем раздел…</p>
+  {:then module}
+    <svelte:component this={module.default} {session} {reads} />
+  {:catch}
+    <PageHeader title="Филиалы" organization={session.organizationName} />
+    {@render loadFailure()}
+  {/await}
 {:else if screen === "calendar"}
-  <RealOwnerCalendarPage {session} {reads} />
+  {#await import("./RealOwnerCalendarPage.svelte")}
+    <PageHeader title="Календарь записей" organization={session.organizationName} />
+    <p class="card" role="status">Загружаем раздел…</p>
+  {:then module}
+    <svelte:component this={module.default} {session} {reads} initialLocationId={overviewCalendarLocation} initialVisit={overviewVisit} onVisitConsumed={() => { overviewVisit = undefined; }} onOperationLock={(locked) => onOperationLock(currentSession, locked)} />
+  {:catch}
+    <PageHeader title="Календарь записей" organization={session.organizationName} />
+    {@render loadFailure()}
+  {/await}
 {:else if screen === "schedule"}
-  <RealOwnerSchedulePage {session} {reads} onOpenStaff={() => onNavigate("staff")} />
+  {#await import("./RealOwnerSchedulePage.svelte")}
+    <PageHeader title="Расписание" organization={session.organizationName} />
+    <p class="card" role="status">Загружаем расписание…</p>
+  {:then module}
+    <svelte:component this={module.default} {session} {reads} onOpenStaff={() => onNavigate("staff")} />
+  {:catch}
+    <PageHeader title="Расписание" organization={session.organizationName} />
+    <section class="card">
+      <p role="alert">Не удалось загрузить расписание.</p>
+      <Button type="button" variant="outline" onclick={() => window.location.reload()}>Перезагрузить страницу</Button>
+    </section>
+  {/await}
 {:else if screen === "appearance"}
+  <PageHeader title="Оформление" organization={session.organizationName} />
   {#key session.accessToken}
     {#await import("./RealOwnerAppearancePage.svelte")}
-      <div class="section-head"><h1>Оформление</h1></div>
       <section class="card" role="status">Загружаем редактор оформления…</section>
     {:then module}
       <svelte:component this={module.default} {session} {reads} />
     {:catch}
-      <div class="section-head"><h1>Оформление</h1></div>
       <section class="card">
         <p role="alert">Не удалось загрузить редактор оформления. Проверьте соединение и перезагрузите страницу.</p>
         <Button type="button" variant="outline" onclick={() => window.location.reload()}>Перезагрузить страницу</Button>
@@ -59,5 +109,5 @@
     {/await}
   {/key}
 {:else if screen === "booking"}
-  <RealOwnerUnavailablePage {screen} onReturn={() => onNavigate("home")} />
+  <RealOwnerUnavailablePage {screen} organizationName={session.organizationName} onReturn={() => onNavigate("home")} />
 {/if}
