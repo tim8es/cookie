@@ -39,3 +39,7 @@ P0: критический путь и блокеры архитектуры/б�
 
 ## Как работать с агентами
 AGENTS.md содержит правила проекта; никаких пушей в main без PR; отсутствие самовольного выбора стека/изменения ADR; не писать production code до явной команды пользователя о старте разработки.
+
+## Definition of Done — production UI (ACCEPTED owner direction 2026-11-30)
+
+RC9.4 parity is mandatory for user-facing screens. Apply [production acceptance](../design/rc9.4/PRODUCTION_ACCEPTANCE.md): matched reference/actual screenshots of real runtime, states and responsive checks, API/DB and permission evidence, exact-head CI, independent review. Functional-only or fixture-only success is not screen Done. Visual deviations require explicit owner approval; partial integration PRs must declare remaining work. Existing phase/security gates remain unchanged.
