@@ -77,3 +77,7 @@
 ## 8. Фактические проверки RC9.4
 
 195/195 PASS повторного RC9.3 regression suite (Chromium, set_content); 32/32 PASS проверки product/review mode на 375/1366 px, видимости demo controls, шапки, импорта и CRM. `node --check` — скрипты валидны. Проверки API/DB, настоящий URL-переход, реальный Telegram/Safari/iframe и весь legacy dialog copy не выполнены. Прототип не подтверждает готовность production. Результаты в `rc94-regression.json`, `product-view-results.json`, скриншоты в папке.
+
+## 9. Owner update — 2026-11-30 (ACCEPTED)
+
+RC9.4 is the mandatory visual baseline for production kuki. The [production acceptance gate](PRODUCTION_ACCEPTANCE.md) supersedes the optional/proposed status of visual parity and requires owner approval for visual deviations, actual/reference evidence and functional acceptance in the real runtime. Historical prototype evidence and phase/security limitations remain unchanged.
