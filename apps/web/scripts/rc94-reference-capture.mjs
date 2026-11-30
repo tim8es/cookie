@@ -21,6 +21,14 @@ const scenes = [
     state: "prototype-sample-day", actualCandidate: "B-03-empty-day" },
   { key: "B-04-sample-month", screen: "B-04", route: "calendar", title: "Календарь",
     state: "prototype-sample-month", actualCandidate: "B-04-month", month: true },
+  { key: "B-06-sample-services", screen: "B-06", route: "services", title: "Услуги и цены",
+    state: "prototype-service-catalog", actualCandidate: "B-06-service-directory" },
+  { key: "B-07-sample-team", screen: "B-07", route: "team", title: "Команда",
+    state: "prototype-staff-directory", actualCandidate: "B-07-staff-directory" },
+  { key: "B-08-sample-schedule", screen: "B-08", route: "schedule", title: "Рабочий график",
+    state: "prototype-sample-shifts", actualCandidate: "B-08-published-schedule" },
+  { key: "B-09-sample-locations", screen: "B-09", route: "locations", title: "Филиалы",
+    state: "prototype-branch-directory", actualCandidate: "B-09-location-directory" },
 ];
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
