@@ -50,7 +50,7 @@
   export let authNotice = "";
   export let initialIdentitySession: IdentityAuthSession | null = null;
   export let restoreAllowed = true;
-  export let onOwnerSession: (session: VerifiedOwnerSession) => void;
+  export let onOwnerSession: (session: VerifiedOwnerSession, initialMethods?: AuthMethods) => void;
   export let onCustomerSession: (session: VerifiedCustomerSession) => void;
 
   type Role = "business" | "customer";
@@ -303,7 +303,7 @@
           try {
             const context = await restoreWorkspaceContext(current, hint, organizations);
             if (identitySession !== current) return;
-            if (context.role === "business") onOwnerSession(context.session);
+            if (context.role === "business") onOwnerSession(context.session, methods ?? undefined);
             else onCustomerSession(context.session);
           } catch {
             if (identitySession === current) notice = "Предыдущий кабинет недоступен. Выберите доступную организацию.";
