@@ -100,6 +100,17 @@ jobs:
           path: apps/web/artifacts/visual-smoke/
           if-no-files-found: error
           retention-days: 7
+      - name: Capture RC9.4 prototype reference candidates (not visual acceptance)
+        id: rc94_reference
+        run: node apps/web/scripts/rc94-reference-capture.mjs
+      - name: Attach RC9.4 reference candidates
+        if: ${{ always() && steps.rc94_reference.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cookie-rc94-reference-candidate
+          path: apps/web/artifacts/rc94-reference-candidate/
+          if-no-files-found: error
+          retention-days: 7
       # Actual compiled API-mode + disposable PostgreSQL, separate from mock evidence.
       - name: Real owner browser E2E with PostgreSQL (synthetic signed proof)
         id: real_owner_browser
@@ -112,6 +123,17 @@ jobs:
         with:
           name: cookie-rc94-real-runtime-visual
           path: apps/web/artifacts/real-runtime-visual/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Measure RC9.4 diagnostic differences (not visual acceptance)
+        id: rc94_diagnostic
+        run: node scripts/rc94-diagnostic-diff.mjs
+      - name: Attach RC9.4 diagnostic diff evidence
+        if: ${{ always() && steps.rc94_diagnostic.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cookie-rc94-diagnostic-diff
+          path: apps/web/artifacts/rc94-diagnostic-diff/
           if-no-files-found: error
           retention-days: 7
       - name: Report exact commit and smoke result
