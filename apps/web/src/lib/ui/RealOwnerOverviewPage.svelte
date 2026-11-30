@@ -112,8 +112,17 @@
 {:else if error}
   <div class="alert-error" role="alert"><p>{error}</p></div>
 {:else if overview}
-  <OwnerDayOverview {session} {reads} locations={overview.locations} bind:selectedId={selectedDayBranch} {onOpenCalendar} />
-  <div class="workspace-grid">
+  <OwnerDayOverview {session} {reads} locations={overview.locations} bind:selectedId={selectedDayBranch} {onOpenCalendar}>
+    {#snippet supportingContent()}
+      <section class="overview-focus">
+        <span class="overview-focus-kicker">Настройка салона</span>
+        <h2>Подготовьте салон к записи</h2>
+        <p>Настройте услуги и профили мастеров. Доступность записи и опубликованные графики пока не подтверждены.</p>
+        <div class="overview-focus-actions">
+          <Button type="button" variant="outline" onclick={onOpenServices}>Услуги</Button>
+          <Button type="button" variant="outline" onclick={onOpenStaff}>Мастера</Button>
+        </div>
+      </section>
     <section class="card">
       <div class="card-title">
         <div><span class="eyebrow">ОРГАНИЗАЦИЯ</span><h2>Филиалы</h2></div>
@@ -135,15 +144,7 @@
       {/if}
       <Button type="button" variant="outline" onclick={onOpenLocations}>Управлять филиалами</Button>
     </section>
-    <section class="card">
-      <span class="eyebrow">НАСТРОЙКА</span>
-      <h2>Управление салоном</h2>
-      <p>Настройте услуги и профили мастеров. Доступность записи и опубликованные графики пока не подтверждены.</p>
-      <div class="owner-form-fields">
-        <Button type="button" variant="outline" onclick={onOpenServices}>Услуги</Button>
-        <Button type="button" variant="outline" onclick={onOpenStaff}>Мастера</Button>
-      </div>
-    </section>
+
     {#if stagingCustomerEnabled}
       <section class="card" aria-label="Клиентский тест staging">
         <span class="eyebrow">PRIVATE STAGING</span>
@@ -152,5 +153,42 @@
         <Button variant="outline" href={customerStagingPath()}>Открыть клиентский staging</Button>
       </section>
     {/if}
-  </div>
+    {/snippet}
+  </OwnerDayOverview>
 {/if}
+
+<style>
+  .overview-focus {
+    background: var(--cookie-hero);
+    color: var(--cookie-surface);
+    padding: 26px;
+    border-radius: var(--cookie-radius-panel);
+    display: grid;
+    gap: 18px;
+    min-width: 0;
+    align-content: start;
+  }
+  .overview-focus h2 {
+    margin: 0;
+    color: inherit;
+    font: 400 29px/1.12 var(--cookie-font-editorial);
+    letter-spacing: -.03em;
+  }
+  .overview-focus p, .overview-focus-kicker {
+    color: var(--cookie-border);
+    font-size: 13px;
+    margin: 0;
+  }
+  .overview-focus-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .overview-focus-actions :global(button) {
+    background: var(--cookie-surface);
+    color: var(--cookie-ink);
+  }
+  @media (max-width: 1000px) {
+    .overview-focus { padding: 20px; }
+  }
+</style>
