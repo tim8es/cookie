@@ -526,7 +526,7 @@ async function main() {
       "document.body.innerText.includes('Вход и регистрация') && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Я представляю бизнес') && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Я клиент')");
     await poll("auth methods response", () => responses.some((r) => r.path === "/v1/auth/methods" && r.status === 200));
     const ownerChunk = (r) => /^\/assets\/RealOwnerWorkspace-[^/]+\.js$/.test(r.path);
-    const deferredOwnerRoute = (r) => /^\/assets\/RealOwner(?:Overview|Calendar|Staff|Locations|Schedule|Appearance)Page-[^/]+\.js$/.test(r.path);
+    const deferredOwnerRoute = (r) => /^\/assets\/RealOwner(?:Overview|Calendar|Staff|Locations|Schedule|Appearance|Services)Page-[^/]+\.js$/.test(r.path);
     assert.equal(responses.filter(ownerChunk).length,0,"Owner workspace loaded before verification");
     assert.equal(responses.filter(deferredOwnerRoute).length,0,"Owner page loaded before verification");
     for (const [width, height] of [[320,568],[375,812],[1280,800]]) {
@@ -573,7 +573,8 @@ async function main() {
     assert.equal(workspaceResponse.status,201,"Owner workspace response should create a workspace; UI: "+(await evaluate(cdp,"document.body.innerText")).slice(-500));
     await requireDom(cdp,"new owner navigation after signup","document.querySelector('.real-owner-nav')");
     await poll("owner workspace loaded only after verification",()=>responses.some(r=>ownerChunk(r)&&r.status===200));
-    assert.equal(responses.filter(deferredOwnerRoute).length,0,"Default services should not load other owner pages");
+    await poll("services loaded on demand",()=>responses.some(r=>/^\/assets\/RealOwnerServicesPage-[^/]+\.js$/.test(r.path)&&r.status===200));
+    assert.equal(responses.filter(r=>deferredOwnerRoute(r)&&!r.path.includes("RealOwnerServicesPage-")).length,0,"Default services should not load other owner pages");
     await button(cdp,"Обзор");
     await poll("overview loaded on demand",()=>responses.some(r=>/^\/assets\/RealOwnerOverviewPage-[^/]+\.js$/.test(r.path)&&r.status===200));
     await requireDom(cdp,"new owner workspace appears after signup",
@@ -604,6 +605,7 @@ async function main() {
     await benchmarkColdStart(cdp, "restored-owner-overview",
       "!!document.querySelector('.real-owner-nav') && document.querySelector('[data-component=PageHeader]')?.innerText.includes("+JSON.stringify(onboardingOrganization)+") && document.querySelector('.list-items')?.innerText.includes("+JSON.stringify(onboardingLocation)+")",
       "/session-context");
+    assert.equal(await evaluate(cdp,"performance.getEntriesByType('resource').some(r=>/RealOwnerServicesPage-[^/]+\\.js$/.test(r.name))"),false,"Cold overview must not download the services page");
     await button(cdp, "Сменить кабинет");
     await requireDom(cdp, "returned to identity chooser without sign-in",
       "document.body.innerText.includes('Настройте kuki') && !document.querySelector('.real-owner-nav')");

@@ -54,6 +54,7 @@ function ownerRouteBudget(): Plugin {
       const entry = closure(entries.map((item) => item.fileName));
       const routes = [
         "RealOwnerWorkspace",
+        "RealOwnerServicesPage",
         "RealOwnerCalendarPage",
         "RealOwnerOverviewPage",
         "RealOwnerStaffPage",
@@ -80,7 +81,7 @@ function ownerRouteBudget(): Plugin {
       for (const route of routes.slice(1)) {
         const files = owners.get(route) ?? [];
         if (files.some((file) => workspace.includes(file))) {
-          this.error("Non-default route eager: " + route);
+          this.error("Owner page eager in workspace: " + route);
         }
       }
       function size(files: string[]): number {
