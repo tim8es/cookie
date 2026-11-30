@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import ActionButton from "../components/rhythm/ActionButton.svelte";
   import MetricStrip from "../components/rhythm/MetricStrip.svelte";
   import VisitRow from "../components/rhythm/VisitRow.svelte";
@@ -14,6 +14,7 @@
   export let reads: OwnerReads;
   export let locations: readonly WorkspaceLocation[];
   export let selectedId = "";
+  export let supportingContent: Snippet;
   export let onOpenCalendar: (locationId: string, visit?: OwnerCalendarVisitTarget) => void;
 
   let data: OwnerCalendar | null = null;
@@ -73,23 +74,21 @@
   });
 </script>
 
-<section class="card owner-day-overview" aria-label="Лента дня">
-  <h2>Лента дня</h2>
+<section class="owner-day-overview" aria-label="Обзор дня">
   {#if branches.length}
-    <label class="field">Филиал ленты
-      <select value={selectedId} onchange={(event) => void load(event.currentTarget.value)}>
-        {#each branches as branch (branch.locationId)}
-          <option value={branch.locationId}>{branch.displayName}</option>
-        {/each}
-      </select>
-    </label>
-    {#if loading}
-      <OwnerReadPlaceholder label="Загружаем записи филиала…" />
-    {:else if error}
-      <p class="alert-error" role="alert">{error}</p>
-      <ActionButton onclick={() => void load(selectedId)}>Повторить загрузку</ActionButton>
-    {:else if data && summary && clock}
-      <p class="owner-form-note">Дата: {data.localDate}. Часовой пояс: {data.timeZone}.</p>
+    <div class="overview-context">
+      <label class="field">Филиал ленты
+        <select value={selectedId} onchange={(event) => void load(event.currentTarget.value)}>
+          {#each branches as branch (branch.locationId)}
+            <option value={branch.locationId}>{branch.displayName}</option>
+          {/each}
+        </select>
+      </label>
+      {#if data && summary && clock}
+        <p class="owner-form-note">Дата: {data.localDate}. Часовой пояс: {data.timeZone}.</p>
+      {/if}
+    </div>
+    {#if data && summary && clock}
       <MetricStrip label="Показатели дня филиала" storageKey={"kuki:owner:overview:metrics:" + session.tenantId}
         items={[
           { id: "visits", label: "Записи за день", value: String(summary.entries) },
@@ -97,43 +96,107 @@
           { id: "staff", label: "Мастеров с подтверждёнными", value: summary.confirmedStaff === null ? "—" : String(summary.confirmedStaff) },
         ]} />
       <p class="owner-form-note">Стоимость записей не означает полученную оплату. Учитываются записи, пересекающие день филиала.</p>
-      {#if data.entries.length}
-        {#each data.entries.slice(0, limit) as entry (entry.id)}
-          <VisitRow visit={{
-            time: clock.format(new Date(entry.startAt)),
-            title: entry.serviceName,
-            subtitle: entry.staffName,
-            status: statusNames[entry.status],
-            amountLabel: currency.format(Number(entry.priceKopecks) / 100),
-          }} onOpen={() => {
-            if (data && data.locationId === selectedId) {
-              onOpenCalendar(data.locationId, { bookingId: entry.id, localDate: data.localDate });
-            }
-          }} />
-        {/each}
-        {#if data.entries.length > limit}
-          <p>Первые {limit} из {data.entries.length} записей. Остальные — в календаре.</p>
-        {/if}
-      {:else}
-        <p class="empty-mini">На сегодня записей нет.</p>
-      {/if}
     {/if}
-    <ActionButton onclick={() => onOpenCalendar(selectedId)}>Весь календарь</ActionButton>
-  {:else}
-    <p class="empty-mini">Нет филиалов с настроенным часовым поясом.</p>
   {/if}
+  <div class="overview-board">
+    <section class="card overview-day-feed" aria-label="Лента дня">
+      <h2>Лента дня</h2>
+      {#if !branches.length}
+        <p class="empty-mini">Нет филиалов с настроенным часовым поясом.</p>
+      {:else}
+        {#if loading}
+          <OwnerReadPlaceholder label="Загружаем записи филиала…" />
+        {:else if error}
+          <p class="alert-error" role="alert">{error}</p>
+          <ActionButton onclick={() => void load(selectedId)}>Повторить загрузку</ActionButton>
+        {:else if data && summary && clock}
+          {#if data.entries.length}
+            <div class="overview-visit-list">
+              {#each data.entries.slice(0, limit) as entry (entry.id)}
+                <VisitRow visit={{
+                  time: clock.format(new Date(entry.startAt)),
+                  title: entry.serviceName,
+                  subtitle: entry.staffName,
+                  status: statusNames[entry.status],
+                  amountLabel: currency.format(Number(entry.priceKopecks) / 100),
+                }} onOpen={() => {
+                  if (data && data.locationId === selectedId) {
+                    onOpenCalendar(data.locationId, { bookingId: entry.id, localDate: data.localDate });
+                  }
+                }} />
+              {/each}
+            </div>
+            {#if data.entries.length > limit}
+              <p>Первые {limit} из {data.entries.length} записей. Остальные — в календаре.</p>
+            {/if}
+          {:else}
+            <p class="empty-mini">На сегодня записей нет.</p>
+          {/if}
+        {/if}
+        <div class="overview-calendar-action">
+          <ActionButton onclick={() => onOpenCalendar(selectedId)}>Весь календарь</ActionButton>
+        </div>
+      {/if}
+    </section>
+    <div class="overview-support">
+      {@render supportingContent()}
+    </div>
+  </div>
 </section>
 
 <style>
   .owner-day-overview {
+    display: grid;
+    gap: 12px;
     min-width: 0;
     max-width: 100%;
     overflow-wrap: anywhere;
-    margin-bottom: 16px;
+  }
+  .overview-context {
+    display: flex;
+    align-items: end;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+  }
+  .overview-context .field {
+    flex: 0 1 19rem;
+    min-width: 0;
   }
   .owner-day-overview select {
     min-width: 0;
     max-width: 100%;
     width: 100%;
+  }
+  .overview-context p {
+    flex: 1 1 14rem;
+    margin: 0;
+  }
+  .overview-board {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, .85fr);
+    gap: 22px;
+    align-items: start;
+    min-width: 0;
+  }
+  .overview-day-feed, .overview-support, .overview-visit-list {
+    display: grid;
+    min-width: 0;
+    gap: 16px;
+    align-content: start;
+  }
+  .overview-calendar-action {
+    border-top: 1px solid var(--cookie-border);
+    padding-top: 14px;
+    display: grid;
+    min-width: 0;
+  }
+  .overview-calendar-action :global(button) {
+    width: 100%;
+  }
+  @media (max-width: 1000px) {
+    .overview-board {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+    }
   }
 </style>
