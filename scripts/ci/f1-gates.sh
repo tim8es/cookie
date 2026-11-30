@@ -12,7 +12,10 @@ format_check() { pnpm format:check; }
 boundaries() { pnpm check:boundaries; }
 ui() { pnpm check:ui; }
 types() { pnpm typecheck; }
-unit() { pnpm test; }
+unit() {
+  pnpm test
+  node --test scripts/rc94-visual-compare.test.mjs
+}
 integration() { pnpm test:integration; }
 restore() { bash scripts/ci-restore-smoke.sh 16; }
 pg17_restore() { bash scripts/ci-restore-smoke.sh 17; }
