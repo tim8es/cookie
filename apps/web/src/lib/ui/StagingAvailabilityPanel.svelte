@@ -28,10 +28,10 @@
       const branch = locations.find(location => location.id === assignment.locationId && (!scope || location.id === scope.locationId));
       return assignment.serviceIds.flatMap(serviceId => {
         const service = services.find(s => s.id === serviceId && s.active);
-        return branch && service ? [{
+        return branch && branch.timeZone && service ? [{
           id: member.id + ":" + branch.id + ":" + service.id,
           label: member.displayName + " · " + branch.displayName + " · " + service.displayName,
-          staffId: member.id, locationId: branch.id, serviceId: service.id,
+          staffId: member.id, locationId: branch.id, serviceId: service.id, timeZone: branch.timeZone,
         }] : [];
       });
     }));
@@ -66,7 +66,7 @@
     try {
       const result = await previewStagingSlots(session, {staffId:option.staffId, locationId:option.locationId, serviceId:option.serviceId, localDate}, fetcher);
       if (generation !== current) return;
-      if (scope && result.timeZone !== scope.timeZone) throw new StagingAvailabilityError("invalid-response");
+      if (result.timeZone !== option.timeZone || (scope && result.timeZone !== scope.timeZone)) throw new StagingAvailabilityError("invalid-response");
       if (Date.now() / 1000 >= session.expiresAtUnixSeconds) throw new StagingAvailabilityError("unauthorized");
       slots = result;
     } catch (reason) { if (generation === current) previewError = describe(reason); }
@@ -108,7 +108,10 @@
     {#if !slots.slots.length}<p>Сервер не вернул доступных вариантов для этого назначения и даты.</p>{/if}
     <div class="list-items">
       {#each slots.slots.slice(0,100) as slot (slot.startAt)}
-        <p data-slot-start={slot.startAt} data-slot-end={slot.endAt} data-slot-occupied-until={slot.occupiedUntil}>{clock?.format(new Date(slot.startAt))} – {clock?.format(new Date(slot.endAt))}</p>
+        <div class="availability-slot" data-slot-start={slot.startAt} data-slot-end={slot.endAt} data-slot-occupied-until={slot.occupiedUntil}>
+          <p data-slot-service>Услуга: {clock?.format(new Date(slot.startAt))} – {clock?.format(new Date(slot.endAt))}</p>
+          <p data-slot-occupancy>Мастер занят до: {clock?.format(new Date(slot.occupiedUntil))}</p>
+        </div>
       {/each}
       {#if slots.slots.length>100}<p>Показаны первые 100 вариантов.</p>{/if}
     </div>
@@ -121,6 +124,14 @@
     min-width: 0;
     max-width: 100%;
     overflow-wrap: anywhere;
+  }
+  .availability-slot {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+  }
+  .availability-slot p {
+    margin: 0;
   }
   .availability-preview .card-title {
     flex-wrap: wrap;
