@@ -1,4 +1,5 @@
 import type { VerifiedOwnerSession } from "./owner-auth";
+import { validPreviewDate, validPreviewStarts } from "./slot-preview-validation";
 
 export interface PreviewSelection {
   readonly staffId: string;
@@ -100,7 +101,7 @@ export async function previewStagingSlots(
     !UUID.test(selection.staffId) ||
     !UUID.test(selection.locationId) ||
     !UUID.test(selection.serviceId) ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(selection.localDate)
+    !validPreviewDate(selection.localDate)
   )
     throw new StagingAvailabilityError("invalid-request");
   const params = new URLSearchParams({ ...selection });
@@ -119,13 +120,8 @@ export async function previewStagingSlots(
     !Array.isArray(s.slots) ||
     s.slots.length > 1500 ||
     !s.slots.every(isSlot) ||
-    new Set(s.slots.map((slot) => slot.startAt)).size !== s.slots.length
+    !validPreviewStarts(s.slots, s.localDate, s.timeZone)
   )
     throw new StagingAvailabilityError("invalid-response");
-  try {
-    new Intl.DateTimeFormat("ru-RU", { timeZone: s.timeZone }).format();
-  } catch {
-    throw new StagingAvailabilityError("invalid-response");
-  }
   return { localDate: s.localDate, timeZone: s.timeZone, slots: s.slots };
 }

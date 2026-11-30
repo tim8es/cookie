@@ -1,4 +1,5 @@
 import type { VerifiedCustomerSession } from "./owner-auth";
+import { validPreviewDate, validPreviewStarts } from "./slot-preview-validation";
 export interface CustomerOffer {
   readonly locationId: string;
   readonly locationName: string;
@@ -144,7 +145,7 @@ export async function readCustomerSlots(
   date: string,
   fetcher: typeof fetch = globalThis.fetch,
 ): Promise<CustomerSlots> {
-  if (!isOffer(offer) || !/^\d{4}-\d{2}-\d{2}$/.test(date))
+  if (!isOffer(offer) || !validPreviewDate(date))
     throw new CustomerOffersError("invalid-response");
   const params = new URLSearchParams({
     locationId: offer.locationId,
@@ -167,7 +168,7 @@ export async function readCustomerSlots(
     !Array.isArray(s.slots) ||
     s.slots.length > 1500 ||
     !s.slots.every(isSlot) ||
-    new Set(s.slots.map((slot) => slot.startAt)).size !== s.slots.length
+    !validPreviewStarts(s.slots, s.localDate, s.timeZone)
   )
     throw new CustomerOffersError("invalid-response");
   return { localDate: s.localDate, timeZone: s.timeZone, slots: s.slots };
