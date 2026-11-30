@@ -4,7 +4,7 @@
   import type { VerifiedOwnerSession } from "../owner-auth";
   import type { Screen } from "../navigation";
   import type { OwnerCalendarVisitTarget } from "../owner-calendar-api";
-  import RealOwnerServicesPage from "./RealOwnerServicesPage.svelte";
+  import { ownerRouteLoaders } from "../owner-route-loaders";
   import PageHeader from "../components/rhythm/PageHeader.svelte";
   import RealOwnerUnavailablePage from "./RealOwnerUnavailablePage.svelte";
   import { Button } from "../components/ui/button/index.js";
@@ -33,7 +33,7 @@
 {/snippet}
 
 {#if screen === "home"}
-  {#await import("./RealOwnerOverviewPage.svelte")}
+  {#await ownerRouteLoaders.home()}
     <PageHeader title="Обзор" organization={session.organizationName} />
     <p class="card" role="status">Загружаем раздел…</p>
   {:then module}
@@ -50,9 +50,17 @@
     {@render loadFailure()}
   {/await}
 {:else if screen === "services"}
-  <RealOwnerServicesPage {session} {reads} />
+  {#await ownerRouteLoaders.services()}
+    <PageHeader title="Услуги и цены" organization={session.organizationName} />
+    <p class="card" role="status">Загружаем раздел…</p>
+  {:then module}
+    <svelte:component this={module.default} {session} {reads} />
+  {:catch}
+    <PageHeader title="Услуги и цены" organization={session.organizationName} />
+    {@render loadFailure()}
+  {/await}
 {:else if screen === "staff"}
-  {#await import("./RealOwnerStaffPage.svelte")}
+  {#await ownerRouteLoaders.staff()}
     <PageHeader title="Мастера" organization={session.organizationName} />
     <p class="card" role="status">Загружаем раздел…</p>
   {:then module}
@@ -62,7 +70,7 @@
     {@render loadFailure()}
   {/await}
 {:else if screen === "locations"}
-  {#await import("./RealOwnerLocationsPage.svelte")}
+  {#await ownerRouteLoaders.locations()}
     <PageHeader title="Филиалы" organization={session.organizationName} />
     <p class="card" role="status">Загружаем раздел…</p>
   {:then module}
@@ -72,7 +80,7 @@
     {@render loadFailure()}
   {/await}
 {:else if screen === "calendar"}
-  {#await import("./RealOwnerCalendarPage.svelte")}
+  {#await ownerRouteLoaders.calendar()}
     <PageHeader title="Календарь записей" organization={session.organizationName} />
     <p class="card" role="status">Загружаем раздел…</p>
   {:then module}
@@ -82,7 +90,7 @@
     {@render loadFailure()}
   {/await}
 {:else if screen === "schedule"}
-  {#await import("./RealOwnerSchedulePage.svelte")}
+  {#await ownerRouteLoaders.schedule()}
     <PageHeader title="Расписание" organization={session.organizationName} />
     <p class="card" role="status">Загружаем расписание…</p>
   {:then module}
@@ -97,7 +105,7 @@
 {:else if screen === "appearance"}
   <PageHeader title="Оформление" organization={session.organizationName} />
   {#key session.accessToken}
-    {#await import("./RealOwnerAppearancePage.svelte")}
+    {#await ownerRouteLoaders.appearance()}
       <section class="card" role="status">Загружаем редактор оформления…</section>
     {:then module}
       <svelte:component this={module.default} {session} {reads} />

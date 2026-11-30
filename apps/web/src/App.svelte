@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { defaultOwnerScreen, ownerRouteHref, ownerScreenFromPath, type Screen } from "./lib/navigation";
   import Sidebar from "./lib/ui/Sidebar.svelte";
+  import { prepareOwnerRoute } from "./lib/owner-route-loaders";
   import { Button } from "./lib/components/ui/button/index.js";
   import OnboardingHeader from "./lib/ui/OnboardingHeader.svelte";
   import IdentityAuthGate from "./lib/ui/IdentityAuthGate.svelte";
@@ -145,6 +146,9 @@
     ownerSession = session;
     ownerAuthPhase = "verified";
     syncOwnerLocation(true);
+    // Start the selected page in parallel with the session-keyed workspace.
+    // No API data is loaded until that workspace mounts with verified reads.
+    prepareOwnerRoute(screen);
     writeWorkspaceHint(window.history, session.browserBound ? { role: "business", tenantId: session.tenantId } : null);
     watchWorkspace(session);
     stopOwnerExpiry = watchOwnerSessionExpiry(
