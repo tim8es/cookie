@@ -1,5 +1,8 @@
 import type { VerifiedOwnerSession } from "./owner-auth";
-import { validPreviewDate, validPreviewStarts } from "./slot-preview-validation";
+import {
+  validPreviewDate,
+  validPreviewStarts,
+} from "./slot-preview-validation";
 
 export interface PreviewSelection {
   readonly staffId: string;

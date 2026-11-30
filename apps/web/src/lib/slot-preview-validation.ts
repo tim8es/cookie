@@ -33,8 +33,7 @@ export function validPreviewStarts(
       const parts = formatter.formatToParts(new Date(startAt));
       const field = (kind: string) =>
         parts.find((part) => part.type === kind)?.value ?? "";
-      const local =
-        field("year") + "-" + field("month") + "-" + field("day");
+      const local = field("year") + "-" + field("month") + "-" + field("day");
       if (local !== date) return false;
       previous = startAt;
     }

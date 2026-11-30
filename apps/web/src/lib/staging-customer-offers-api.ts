@@ -1,5 +1,8 @@
 import type { VerifiedCustomerSession } from "./owner-auth";
-import { validPreviewDate, validPreviewStarts } from "./slot-preview-validation";
+import {
+  validPreviewDate,
+  validPreviewStarts,
+} from "./slot-preview-validation";
 export interface CustomerOffer {
   readonly locationId: string;
   readonly locationName: string;
