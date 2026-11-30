@@ -194,6 +194,32 @@ async function captureRealVisual(cdp, key) {
       assert.equal(metadata.height,height);
       assert.equal(metadata.dpr,1);
       await checkWidth(cdp,"real visual "+key+" "+width);
+      if (key === "B-03-empty-day") {
+        const geometry = await evaluate(cdp, `(() => {
+          const box = selector => {
+            const node = document.querySelector(selector);
+            if (!node) return null;
+            const {top,bottom,left,right,width,height} = node.getBoundingClientRect();
+            return {top,bottom,left,right,width,height};
+          };
+          return {
+            metrics: box(".owner-day-overview [data-component=MetricStrip]"),
+            feed: box(".overview-day-feed"), support: box(".overview-support"),
+            focus: box(".overview-focus"),
+          };
+        })()`);
+        const {metrics,feed,support,focus} = geometry;
+        assert.ok(metrics?.height > 0 && feed?.height > 0 && support?.height > 0 && focus?.height > 0,
+          "Overview composition missing at "+width);
+        assert.ok(metrics.bottom <= Math.min(feed.top,support.top)+1, "Overview metrics must precede the board");
+        assert.ok(Math.abs(focus.top-support.top)<=1, "Setup focus must lead support panels");
+        if (width > 1000) {
+          assert.ok(Math.abs(feed.top-support.top)<=1 && feed.right<=support.left+1,
+            "Overview desktop feed and support must be side by side");
+        } else {
+          assert.ok(feed.bottom<=support.top+1, "Overview narrow viewport must put the feed first");
+        }
+      }
       const screenshot=await cdp.send("Page.captureScreenshot",{
         format:"png",fromSurface:true,captureBeyondViewport:false,
       });
