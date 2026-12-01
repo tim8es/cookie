@@ -6,6 +6,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { Button } from "../components/ui/button/index.js";
+  import Avatar from "../components/rhythm/Avatar.svelte";
   import type { VerifiedOwnerSession } from "../owner-auth";
   import { BookingDetailReadError, readOwnerBookingDetail, type OwnerBookingDetail, type CalendarStatus } from "../owner-calendar-api";
   import { cancelOwnerCalendarBooking, readStagingOwnerCancellationCutoff, OwnerCancellationError } from "../staging-owner-calendar-cancellation-api";
@@ -306,39 +307,39 @@
     {:else if detail}
       <div class="owner-visit-card" aria-label="Детали записи">
         <header class="owner-visit-heading">
-          <span class="status-pill">{statusNames[detail.status]}</span>
+          <span class="status-pill" data-status={detail.status}>{statusNames[detail.status]}</span>
+          <div class="owner-visit-time">
+            <span>{new Intl.DateTimeFormat("ru-RU", { timeZone: detail.timeZone, dateStyle: "long" }).format(new Date(detail.startAt))}</span>
+            <strong>{new Intl.DateTimeFormat("ru-RU", { timeZone: detail.timeZone, timeStyle: "short" }).format(new Date(detail.startAt))}
+              –
+              {new Intl.DateTimeFormat("ru-RU", { timeZone: detail.timeZone, timeStyle: "short" }).format(new Date(detail.endAt))}</strong>
+            {#if branchDate(detail.startAt, detail.timeZone) !== branchDate(detail.endAt, detail.timeZone)}
+              <span>Окончание: {format(detail.endAt, detail.timeZone)}</span>
+            {/if}
+          </div>
           <h4>{detail.serviceName}</h4>
-          <strong>{price.format(Number(detail.priceKopecks) / 100)}</strong>
+          <p class="owner-form-note">{detail.durationMinutes} мин · {detail.timeZone}</p>
         </header>
-        <dl>
-          <dt>Номер записи</dt><dd>{detail.id}</dd>
-          <dt>Статус</dt><dd>{statusNames[detail.status]}</dd>
-          <dt>Услуга</dt><dd>{detail.serviceName}</dd>
-          <dt>Мастер</dt><dd>{detail.staffName}</dd>
-          <dt>Начало</dt><dd>{format(detail.startAt, detail.timeZone)}</dd>
-          <dt>Окончание услуги</dt><dd>{format(detail.endAt, detail.timeZone)}</dd>
-          <dt>Длительность</dt><dd>{detail.durationMinutes} мин</dd>
-          <dt>Буфер после услуги</dt><dd>{detail.bufferMinutes} мин</dd>
-          <dt>Сохранённое окончание интервала с буфером</dt><dd>{format(detail.occupiedUntil, detail.timeZone)}</dd>
-          <dt>Стоимость записи</dt><dd>{price.format(Number(detail.priceKopecks) / 100)}</dd>
-          {#if detail.cancelledAt}<dt>Отменена</dt><dd>{format(detail.cancelledAt, detail.timeZone)}</dd>{/if}
+        <dl class="owner-visit-fields">
+          <div class="owner-visit-person">
+            <dt>Мастер</dt><dd><Avatar initials={detail.staffName.trim().split(/\s+/).slice(0, 2).map((word) => word[0]?.toUpperCase() ?? "").join("")} />{detail.staffName}</dd>
+          </div>
+          <div class="owner-visit-price">
+            <dt>Стоимость записи</dt><dd>{price.format(Number(detail.priceKopecks) / 100)}</dd>
+          </div>
+            <div class="owner-visit-fact"><dt>Номер записи</dt><dd>{detail.id}</dd></div>
+            <div class="owner-visit-fact"><dt>Статус</dt><dd>{statusNames[detail.status]}</dd></div>
+            <div class="owner-visit-fact"><dt>Услуга</dt><dd>{detail.serviceName}</dd></div>
+            <div class="owner-visit-fact"><dt>Начало</dt><dd>{format(detail.startAt, detail.timeZone)}</dd></div>
+            <div class="owner-visit-fact"><dt>Окончание услуги</dt><dd>{format(detail.endAt, detail.timeZone)}</dd></div>
+            <div class="owner-visit-fact"><dt>Длительность</dt><dd>{detail.durationMinutes} мин</dd></div>
+            <div class="owner-visit-fact"><dt>Буфер после услуги</dt><dd>{detail.bufferMinutes} мин</dd></div>
+            <div class="owner-visit-fact"><dt>Сохранённое окончание интервала с буфером</dt><dd>{format(detail.occupiedUntil, detail.timeZone)}</dd></div>
+            {#if detail.cancelledAt}<div class="owner-visit-fact"><dt>Отменена</dt><dd>{format(detail.cancelledAt, detail.timeZone)}</dd></div>{/if}
         </dl>
         {#if cancelMessage}<p role={cancelUncertain ? "alert" : "status"}>{cancelMessage}</p>{/if}
         {#if moveMessage}<p role={moveUncertain ? "alert" : "status"}>{moveMessage}</p>{/if}
-        {#if cancelPending}
-          {#if !cancelUncertain}
-            <p>Отменить подтверждённую запись для клиента? Это освободит время. Операция требует подтверждения сервера.</p>
-          {/if}
-          <Button type="button" disabled={cancelBusy || disabled || mutationBlocked} onclick={() => void confirmCancellation()}>
-            {cancelUncertain ? "Повторить исходную отмену" : "Подтвердить отмену"}
-          </Button>
-          {#if !cancelUncertain}
-            <Button type="button" variant="outline" disabled={cancelBusy} onclick={() => { cancelPending = null; }}>Оставить запись</Button>
-          {/if}
-        {:else if !moveOpen && detail.status === "Confirmed" && cancelCutoff !== null &&
-          Date.parse(detail.startAt) > Date.now() + cancelCutoff * 60000}
-          <Button type="button" variant="outline" disabled={disabled || mutationBlocked} onclick={startCancellation}>Отменить запись</Button>
-        {/if}
+        <div class="owner-visit-actions">
         {#if moveOpen && detail.status === "Confirmed"}
           <div class="owner-calendar-move" aria-label="Перенос записи владельцем">
             <label class="field">Дата филиала ({detail.timeZone})
@@ -390,8 +391,25 @@
           </div>
         {:else if !cancelPending && detail.status === "Confirmed" && moveCutoff !== null &&
           Date.parse(detail.startAt) > Date.now() + moveCutoff * 60000}
-          <Button type="button" variant="outline" disabled={disabled || cancelBusy || mutationBlocked} onclick={startMove}>Перенести время</Button>
+          <Button type="button" variant="default" disabled={disabled || cancelBusy || mutationBlocked} onclick={startMove}>Перенести время</Button>
         {/if}
+          <div class="owner-visit-destructive">
+        {#if cancelPending}
+          {#if !cancelUncertain}
+            <p>Отменить подтверждённую запись для клиента? Это освободит время. Операция требует подтверждения сервера.</p>
+          {/if}
+          <Button type="button" variant="destructive" disabled={cancelBusy || disabled || mutationBlocked} onclick={() => void confirmCancellation()}>
+            {cancelUncertain ? "Повторить исходную отмену" : "Подтвердить отмену"}
+          </Button>
+          {#if !cancelUncertain}
+            <Button type="button" variant="outline" disabled={cancelBusy} onclick={() => { cancelPending = null; }}>Оставить запись</Button>
+          {/if}
+        {:else if !moveOpen && detail.status === "Confirmed" && cancelCutoff !== null &&
+          Date.parse(detail.startAt) > Date.now() + cancelCutoff * 60000}
+          <Button type="button" variant="destructive" disabled={disabled || mutationBlocked} onclick={startCancellation}>Отменить запись</Button>
+        {/if}
+          </div>
+        </div>
         <p class="owner-form-note">{cancelCutoff === null
           ? "Отмена из календаря недоступна в этом контуре."
           : "Тестовый срок отмены: более " + cancelCutoff + " мин. до начала."}
@@ -406,7 +424,5 @@
 
 <style>
   .owner-booking-detail { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
-  dl { display: grid; gap: 4px; margin: 12px 0; }
-  dt { font-weight: 600; }
-  dd { margin: 0 0 8px; }
+
 </style>
