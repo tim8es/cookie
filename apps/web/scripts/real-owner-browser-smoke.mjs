@@ -1560,10 +1560,28 @@ async function main() {
       "document.querySelector("+JSON.stringify(monthCell)+")?.getAttribute('aria-label')?.endsWith('записей: 1') && !document.querySelector('.owner-booking-detail')");
     assert.equal(responses.filter(r=>r.path.endsWith("/owner-calendar-month")).length,monthReadsBefore+1);
     assert.equal(responses.filter(r=>r.path.endsWith("/owner-calendar")).length,dayReadsBefore);
-    for(const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+    for(const [width,height] of visualWidths) {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"real owner month "+width+"px");
       await checkLabeledControls(cdp,"real owner month "+width+"px");
+      const geometry=await evaluate(cdp,`(()=>{
+        const grid=document.querySelector('.owner-month-grid');
+        const days=[...grid.querySelectorAll('.owner-month-day')];
+        const selected=days.filter(d=>d.dataset.selected==='true');
+        const populated=days.filter(d=>d.querySelector('span'));
+        const style=getComputedStyle(grid);
+        return {columns:style.gridTemplateColumns.split(' ').length,gap:style.columnGap,
+          minimumHeight:Math.min(...days.map(d=>d.getBoundingClientRect().height)),
+          selected:selected.map(d=>d.dataset.day),
+          populated:populated.map(d=>({date:d.dataset.day,count:d.querySelector('span').textContent.trim()})),
+          emptyLabels:days.filter(d=>!d.querySelector('span')).every(d=>d.getAttribute('aria-label').endsWith('записей: 0'))};
+      })()`);
+      assert.equal(geometry.columns,7,"Month grid has seven columns");
+      assert.equal(geometry.gap,"0px","Month grid is continuous");
+      assert.ok(geometry.minimumHeight>=44,"Month day targets remain at least 44px tall");
+      assert.deepEqual(geometry.selected,[date],"Selected day remains visible");
+      assert.ok(geometry.populated.some(d=>d.date===date&&d.count==="1 виз."),"Server count remains visible");
+      assert.ok(geometry.emptyLabels,"Zero counts omitted visually but retained in accessible labels");
     }
     await captureRealVisual(cdp,"B-04-month");
     await evaluate(cdp,"document.querySelector("+JSON.stringify(monthCell)+").click()");
