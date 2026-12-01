@@ -113,7 +113,7 @@
   <div class="alert-error" role="alert"><p>{error}</p></div>
 {:else if overview}
   <OwnerDayOverview {session} {reads} locations={overview.locations} bind:selectedId={selectedDayBranch} {onOpenCalendar}>
-    {#snippet supportingContent()}
+    {#snippet supportingContent(supportLocations)}
       <section class="overview-focus">
         <span class="overview-focus-kicker">Настройка салона</span>
         <h2>Подготовьте салон к записи</h2>
@@ -126,13 +126,13 @@
     <section class="card">
       <div class="card-title">
         <div><span class="eyebrow">ОРГАНИЗАЦИЯ</span><h2>Филиалы</h2></div>
-        <span class="counter-pill">{overview.locations.length}</span>
+        <span class="counter-pill">{supportLocations.length}</span>
       </div>
-      {#if overview.locations.length === 0}
+      {#if supportLocations.length === 0}
         <div class="empty-mini"><strong>Филиалов пока нет</strong></div>
       {:else}
         <div class="list-items">
-          {#each overview.locations as location (location.locationId)}
+          {#each supportLocations as location (location.locationId)}
             <div class="entity-row">
               <div class="entity-text">
                 <strong>{location.displayName}</strong>
