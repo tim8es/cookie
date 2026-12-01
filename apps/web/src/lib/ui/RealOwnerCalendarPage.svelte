@@ -300,7 +300,7 @@
   {:else if !branches.length}
     <div class="empty-mini"><strong>Нет филиалов с часовым поясом</strong></div>
   {:else if monthData}
-    <OwnerCalendarMonthView data={monthData} onDay={openMonthDay} />
+    <OwnerCalendarMonthView data={monthData} selectedDate={date} onDay={openMonthDay} />
   {:else if data}
     <p>Часовой пояс: {data.timeZone}. Записей: {data.entries.length}.</p>
     {#if data.days === 1 && data.rangeStartAt && data.rangeEndAt && (data.entries.length || publishedShifts.length)}

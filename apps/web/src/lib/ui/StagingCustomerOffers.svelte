@@ -12,6 +12,7 @@
   import type { ConfirmedBookingReceipt } from "../confirmed-booking-receipt";
   import type { OwnBookingHistory } from "../staging-customer-history-api";
   import { receiptDisposition } from "../customer-receipt-disposition";
+  import { formatCustomerInterval } from "../customer-interval";
   import type { CustomerSlot } from "../staging-customer-offers-api";
   import type { VerifiedCustomerSession } from "../owner-auth";
   import { readCustomerOffers, readCustomerSlots, CustomerOffersError, type CustomerOffer, type CustomerSlots } from "../staging-customer-offers-api";
@@ -345,7 +346,7 @@
         {:else if chosen && selected && slots}
           <div class="customer-choice-summary" role="status">
             <strong>Выбранное время</strong>
-            <p>{date} · {format(chosen.startAt, slots.timeZone)} – {format(chosen.endAt, slots.timeZone)}</p>
+            <p>{formatCustomerInterval(chosen.startAt, chosen.endAt, slots.timeZone)}</p>
             <p>{selected.serviceName} · {selected.staffName} · {selected.locationName}</p>
             <p>Время не забронировано. Итоговую стоимость подтвердит сервер.</p>
             {#if bookingEnabled}
@@ -386,7 +387,7 @@
         {#if recovered}
           <p>Время при создании (UTC): {bookingState.receipt.startAt.slice(0,16).replace("T"," ")} – {bookingState.receipt.endAt.slice(0,16).replace("T"," ")}</p>
         {:else}
-          <p>Время при создании: {date} · {format(bookingState.receipt.startAt, selected?.timeZone ?? "UTC")} – {format(bookingState.receipt.endAt, selected?.timeZone ?? "UTC")}</p>
+          <p>Время при создании: {formatCustomerInterval(bookingState.receipt.startAt, bookingState.receipt.endAt, selected?.timeZone ?? "UTC")}</p>
         {/if}
         <p>Фактическая стоимость при создании: {receiptPrice(bookingState.receipt.priceKopecks)}</p>
       {/if}

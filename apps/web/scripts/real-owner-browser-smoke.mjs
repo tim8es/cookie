@@ -194,6 +194,32 @@ async function captureRealVisual(cdp, key) {
       assert.equal(metadata.height,height);
       assert.equal(metadata.dpr,1);
       await checkWidth(cdp,"real visual "+key+" "+width);
+      if (key === "B-03-empty-day") {
+        const geometry = await evaluate(cdp, `(() => {
+          const box = selector => {
+            const node = document.querySelector(selector);
+            if (!node) return null;
+            const {top,bottom,left,right,width,height} = node.getBoundingClientRect();
+            return {top,bottom,left,right,width,height};
+          };
+          return {
+            metrics: box(".owner-day-overview [data-component=MetricStrip]"),
+            feed: box(".overview-day-feed"), support: box(".overview-support"),
+            focus: box(".overview-focus"),
+          };
+        })()`);
+        const {metrics,feed,support,focus} = geometry;
+        assert.ok(metrics?.height > 0 && feed?.height > 0 && support?.height > 0 && focus?.height > 0,
+          "Overview composition missing at "+width);
+        assert.ok(metrics.bottom <= Math.min(feed.top,support.top)+1, "Overview metrics must precede the board");
+        assert.ok(Math.abs(focus.top-support.top)<=1, "Setup focus must lead support panels");
+        if (width > 1000) {
+          assert.ok(Math.abs(feed.top-support.top)<=1 && feed.right<=support.left+1,
+            "Overview desktop feed and support must be side by side");
+        } else {
+          assert.ok(feed.bottom<=support.top+1, "Overview narrow viewport must put the feed first");
+        }
+      }
       const screenshot=await cdp.send("Page.captureScreenshot",{
         format:"png",fromSurface:true,captureBeyondViewport:false,
       });
@@ -914,9 +940,9 @@ async function main() {
     await evaluate(cdp, "window.__kukiNavigationMarker=1");
     await button(cdp, "Услуги");
     await requireDom(cdp, "owner click updates path without reload",
-      "location.pathname==='/services' && window.__kukiNavigationMarker===1 && document.body.innerText.includes('Услуги салона')");
+      "location.pathname==='/services' && window.__kukiNavigationMarker===1 && document.body.innerText.includes('Услуги и цены')");
     await requireDom(cdp, "only one owner page title",
-      "document.querySelectorAll('main h1').length===1 && document.querySelector('[data-component=PageHeader] h1').textContent==='Услуги салона'");
+      "document.querySelectorAll('main h1').length===1 && document.querySelector('[data-component=PageHeader] h1').textContent==='Услуги и цены'");
     await requireDom(cdp, "service action ready",
       "[...document.querySelectorAll('[data-component=PageHeader] button')].some(b=>b.textContent.trim()==='Новая услуга'&&!b.disabled)");
     await button(cdp, "Новая услуга");
@@ -998,10 +1024,17 @@ async function main() {
     await button(cdp, "Сбросить фильтры");
     await requireDom(cdp, "reset restores catalog", "document.querySelector('.service-directory input').value==='' && document.querySelector('.list-items [data-component=RecordRow]') && [...document.querySelectorAll('.service-directory [aria-pressed=true]')].some(b=>b.textContent.trim()==='Все')");
     assert.equal(responses.filter(r=>r.path.endsWith("/services")).length,serviceReadsBeforeFilter,"Filtering must use the existing server snapshot");
-    for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+    for (const [width,height] of [[320,568],[375,812],[768,900],[1366,900],[1440,900]]) {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"RC9.4 service directory "+width+"px");
       await checkLabeledControls(cdp,"RC9.4 service directory "+width+"px");
+      const geometry=await evaluate(cdp,`(()=>{
+        const catalog=document.querySelector('.service-catalog')?.getBoundingClientRect();
+        const workspace=document.querySelector('.service-workspace')?.getBoundingClientRect();
+        const editor=document.querySelector('.service-workspace .owner-form-panel')?.getBoundingClientRect();
+        return !!catalog&&!!workspace&&!!editor&&Math.abs(catalog.width-workspace.width)<=1&&editor.top>=catalog.bottom;
+      })()`);
+      assert.ok(geometry,"Services catalog must span workspace with editor below at "+width+"px");
     }
     await viewport(cdp,375,812);
     await captureRealVisual(cdp,"B-06-service-directory");
@@ -1053,7 +1086,7 @@ async function main() {
       "document.querySelector('.owner-calendar select')?.value==="+JSON.stringify(locationId)+" && document.querySelector('.owner-calendar input[type=date]')?.disabled===false");
 
     await button(cdp, "Мастера");
-    await requireDom(cdp, "real staff page", "document.querySelector('h1')?.textContent.trim()==='Мастера'");
+    await requireDom(cdp, "real staff page", "document.querySelector('h1')?.textContent.trim()==='Команда'");
     await requireDom(cdp, "real staff form", "document.querySelectorAll('.owner-form select').length===2");
     await checkWidth(cdp, "real staff 375px");
     await checkLabeledControls(cdp, "real staff form");
@@ -1085,10 +1118,19 @@ async function main() {
     await button(cdp, "Сбросить фильтры");
     await requireDom(cdp, "staff filters reset", "document.querySelector('.staff-directory input').value==='' && document.querySelector('.staff-directory select').value==='' && document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Staff')");
     assert.equal(responses.filter(r=>r.path.endsWith("/staff")||r.path.endsWith("/services")).length,staffReadsBeforeFilter,"Staff filtering must not request new data");
-    for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+    await requireDom(cdp,"team counts reflect persisted draft",
+      "document.querySelector('.team-counts')?.innerText.includes('0 активировано') && document.querySelector('.team-counts')?.innerText.includes('1 черновиков')");
+    for (const [width,height] of [[320,568],[375,812],[768,900],[1366,900],[1440,900]]) {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"RC9.4 staff directory "+width+"px");
       await checkLabeledControls(cdp,"RC9.4 staff directory "+width+"px");
+      const geometry=await evaluate(cdp,`(()=>{
+        const directory=document.querySelector('.team-directory')?.getBoundingClientRect();
+        const workspace=document.querySelector('.team-workspace')?.getBoundingClientRect();
+        const editor=document.querySelector('.team-workspace .owner-form-panel')?.getBoundingClientRect();
+        return !!directory&&!!workspace&&!!editor&&Math.abs(directory.width-workspace.width)<=1&&editor.top>=directory.bottom;
+      })()`);
+      assert.ok(geometry,"Team directory must span workspace with editor below at "+width+"px");
     }
     await viewport(cdp,375,812);
     await captureRealVisual(cdp,"B-07-staff-directory");
@@ -1305,6 +1347,8 @@ async function main() {
     );
     assert.deepEqual(publication.rows[0], {receipts:1,seats:1,shifts:0});
     assert.ok(responses.some(r=>r.status===201&&r.path.endsWith("/staging-publication")));
+    await requireDom(cdp,"team counts reflect confirmed activation",
+      "document.querySelector('.team-counts')?.innerText.includes('1 активировано') && document.querySelector('.team-counts')?.innerText.includes('0 черновиков')");
     await checkWidth(cdp, "activated staging staff");
     await button(cdp, "Расписание");
     await requireDom(cdp, "draft ready for explicit publication", "document.querySelector('.schedule-summary')?.innerText.includes('Черновик') && Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Подготовить публикацию')");
@@ -1347,6 +1391,42 @@ async function main() {
     await checkWidth(cdp,"real availability 375px");
     await checkWidth(cdp, "published staging schedule");
     await checkLabeledControls(cdp, "published staging schedule");
+    // Exercise the real server calculation with a nonzero buffer, without
+    // changing the existing zero-buffer booking and recovery fixtures below.
+    // Only this synthetic test tenant's catalog field is seeded temporarily.
+    const setPreviewBuffer = (minutes, previous) => pool.query(
+      "UPDATE cookie_catalog.services SET post_service_buffer_minutes=$3 WHERE tenant_id=$1::uuid AND id=$2::uuid AND post_service_buffer_minutes=$4",
+      [owner.tenantId,beforeRestart.serviceId,minutes,previous],
+    );
+    assert.equal((await setPreviewBuffer(15,0)).rowCount,1);
+    try {
+      const previewRequestCount = responses.filter(r=>r.path.endsWith("/staging-availability")&&r.status===200).length;
+      await button(cdp,"Проверить слоты");
+      await requireDom(cdp,"nonzero server buffer reduces availability to 28 slots",
+        "document.body.innerText.includes('Найдено слотов: 28.')");
+      await requireDom(cdp,"nonzero buffer displays actual service and occupancy timestamps",
+        "(()=>{const rows=[...document.querySelectorAll('.availability-preview [data-slot-start]')];const fmt=new Intl.DateTimeFormat('ru-RU',{timeZone:"+JSON.stringify(BRANCH_ZONE)+",year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',timeZoneName:'shortOffset'});return rows.length===28&&rows.every(r=>{const start=Date.parse(r.dataset.slotStart),end=Date.parse(r.dataset.slotEnd),occupied=Date.parse(r.dataset.slotOccupiedUntil);return end-start===50*60000&&occupied-end===15*60000&&r.querySelector('[data-slot-service]')?.textContent.trim()===('Услуга: '+fmt.format(start)+' – '+fmt.format(end))&&r.querySelector('[data-slot-occupancy]')?.textContent.trim()===('Мастер занят до: '+fmt.format(occupied));});})()");
+      const visibleSlots=await evaluate(cdp,"[...document.querySelectorAll('.availability-preview [data-slot-start]')].map(r=>({start:r.dataset.slotStart,end:r.dataset.slotEnd,occupied:r.dataset.slotOccupiedUntil}))");
+      const publishedWindow=await pool.query(
+        "SELECT start_at,end_at FROM cookie_scheduling.shift_windows WHERE tenant_id=$1::uuid AND id=$2::uuid AND active",
+        [owner.tenantId,shifts.rows[0].id],
+      );
+      assert.equal(publishedWindow.rowCount,1);
+      const windowStart=Date.parse(publishedWindow.rows[0].start_at);
+      const windowEnd=Date.parse(publishedWindow.rows[0].end_at);
+      assert.equal(Date.parse(visibleSlots[0].start),windowStart);
+      assert.ok(visibleSlots.every(slot=>Date.parse(slot.occupied)<=windowEnd));
+      assert.ok(Date.parse(visibleSlots.at(-1).occupied)+15*60000>windowEnd,
+        "Next grid start must not fit including the buffer");
+      assert.equal(responses.filter(r=>r.path.endsWith("/staging-availability")&&r.status===200).length,previewRequestCount+1);
+      await checkWidth(cdp,"nonzero buffer preview 375px");
+    } finally {
+      assert.equal((await setPreviewBuffer(0,15)).rowCount,1);
+    }
+    await button(cdp,"Проверить слоты");
+    await requireDom(cdp,"restored zero buffer uses fresh server preview",
+      "document.body.innerText.includes('Найдено слотов: 29.') && [...document.querySelectorAll('.availability-preview [data-slot-start]')].length===29 && [...document.querySelectorAll('.availability-preview [data-slot-start]')].every(r=>r.dataset.slotEnd===r.dataset.slotOccupiedUntil)");
+    console.log("PASS actual owner availability: nonzero 15-minute buffer, service/occupancy text, shift end bound and restored zero-buffer preview.");
     await button(cdp, "Выйти");
     await requireDom(cdp, "logout before shift persistence check", "document.body.innerText.includes('Вы вышли')");
     await stopServer(api);
@@ -1433,6 +1513,8 @@ async function main() {
     await button(cdp,"Продолжить");
     await button(cdp,"Продолжить");
     await requireDom(cdp,"slot is not reserved","document.querySelector("+JSON.stringify(panel+" .customer-choice-summary")+")?.innerText.includes('Время не забронировано')");
+    await requireDom(cdp,"review displays the branch-local service interval",
+      "document.querySelector("+JSON.stringify(panel+" .customer-choice-summary")+")?.innerText.includes("+JSON.stringify(date+" · 10:00")+") && document.querySelector("+JSON.stringify(panel+" .customer-choice-summary")+")?.innerText.includes('10:50')");
     for (const [width, height] of [[320, 568], [375, 812], [768, 900], [1280, 800]]) {
       await viewport(cdp, width, height);
       await checkWidth(cdp, "booking review " + width + "px");
@@ -1560,10 +1642,28 @@ async function main() {
       "document.querySelector("+JSON.stringify(monthCell)+")?.getAttribute('aria-label')?.endsWith('записей: 1') && !document.querySelector('.owner-booking-detail')");
     assert.equal(responses.filter(r=>r.path.endsWith("/owner-calendar-month")).length,monthReadsBefore+1);
     assert.equal(responses.filter(r=>r.path.endsWith("/owner-calendar")).length,dayReadsBefore);
-    for(const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+    for(const [width,height] of visualWidths) {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"real owner month "+width+"px");
       await checkLabeledControls(cdp,"real owner month "+width+"px");
+      const geometry=await evaluate(cdp,`(()=>{
+        const grid=document.querySelector('.owner-month-grid');
+        const days=[...grid.querySelectorAll('.owner-month-day')];
+        const selected=days.filter(d=>d.dataset.selected==='true');
+        const populated=days.filter(d=>d.querySelector('span'));
+        const style=getComputedStyle(grid);
+        return {columns:style.gridTemplateColumns.split(' ').length,gap:style.columnGap,
+          minimumHeight:Math.min(...days.map(d=>d.getBoundingClientRect().height)),
+          selected:selected.map(d=>d.dataset.day),
+          populated:populated.map(d=>({date:d.dataset.day,count:d.querySelector('span').textContent.trim()})),
+          emptyLabels:days.filter(d=>!d.querySelector('span')).every(d=>d.getAttribute('aria-label').endsWith('записей: 0'))};
+      })()`);
+      assert.equal(geometry.columns,7,"Month grid has seven columns");
+      assert.equal(geometry.gap,"0px","Month grid is continuous");
+      assert.ok(geometry.minimumHeight>=44,"Month day targets remain at least 44px tall");
+      assert.deepEqual(geometry.selected,[date],"Selected day remains visible");
+      assert.ok(geometry.populated.some(d=>d.date===date&&d.count==="1 виз."),"Server count remains visible");
+      assert.ok(geometry.emptyLabels,"Zero counts omitted visually but retained in accessible labels");
     }
     await captureRealVisual(cdp,"B-04-month");
     await evaluate(cdp,"document.querySelector("+JSON.stringify(monthCell)+").click()");
