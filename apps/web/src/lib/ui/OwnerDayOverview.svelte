@@ -14,7 +14,7 @@
   export let reads: OwnerReads;
   export let locations: readonly WorkspaceLocation[];
   export let selectedId = "";
-  export let supportingContent: Snippet;
+  export let supportingContent: Snippet<[readonly WorkspaceLocation[]]>;
   export let onOpenCalendar: (locationId: string, visit?: OwnerCalendarVisitTarget) => void;
 
   let data: OwnerCalendar | null = null;
@@ -139,7 +139,7 @@
       {/if}
     </section>
     <div class="overview-support">
-      {@render supportingContent()}
+      {@render supportingContent(locations)}
     </div>
   </div>
 </section>
