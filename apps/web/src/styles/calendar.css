@@ -315,13 +315,28 @@
 }
 
 
-/* Owner month summary: lightweight civil-date navigation, no slot inference. */
+/* RC9.4 month summary: one continuous calendar, not separate action tiles. */
 .owner-month-calendar { min-width: 0; max-width: 100%; }
-.owner-month-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 4px; }
-.owner-month-weekday { text-align: center; font-size: 12px; color: var(--muted-foreground); }
-.owner-month-grid .owner-month-day[data-slot=button] { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; min-height: 56px; height: auto; padding: 4px 2px; gap: 3px; white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.owner-month-day span { font-size: 11px; color: var(--muted-foreground); max-width: 100%; }
-@media (min-width: 768px) { .owner-month-grid .owner-month-day[data-slot=button] { min-height: 76px; align-items: flex-start; padding: 10px; } }
+.owner-month-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 0; border-inline-start: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.owner-month-weekday { text-align: center; font-size: 11px; color: var(--muted-foreground); padding-block: 8px; }
+.owner-month-grid .owner-month-day[data-slot=button], .owner-month-blank {
+  display: grid; align-content: start; justify-content: start; min-width: 0; min-height: 50px;
+  height: auto; padding: 5px; gap: 3px; border: 0; border-radius: 0;
+  border-top: 1px solid var(--border); border-inline-end: 1px solid var(--border);
+  background: var(--cookie-surface); text-align: start;
+  white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+}
+.owner-month-day strong { font-size: 13px; }
+.owner-month-day span { font-size: 10px; color: var(--secondary-foreground); max-width: 100%; }
+.owner-month-grid .owner-month-day[data-slot=button]:hover:not(:disabled),
+.owner-month-grid .owner-month-day[data-selected="true"] { background: var(--secondary); }
+.owner-month-grid .owner-month-day[data-selected="true"] { box-shadow: inset 0 0 0 2px var(--cookie-brand); }
+.owner-month-grid .owner-month-day[data-slot=button]:focus-visible {
+  position: relative; z-index: 1; outline: 2px solid var(--ring); outline-offset: -2px;
+}
+@media (min-width: 768px) {
+  .owner-month-grid .owner-month-day[data-slot=button], .owner-month-blank { min-height: 67px; padding: 7px; gap: 5px; }
+}
 
 /* RC9.4 published shift panel: separately authorized, loaded on demand. */
 .owner-calendar-shifts { min-width: 0; max-width: 100%; overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: var(--cookie-radius-panel); padding: 12px; margin-block: 12px; }

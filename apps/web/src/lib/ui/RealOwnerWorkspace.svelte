@@ -65,12 +65,12 @@
   {/await}
 {:else if screen === "staff"}
   {#await ownerRouteLoaders.staff()}
-    <PageHeader title="Мастера" organization={session.organizationName} />
+    <PageHeader title="Команда" organization={session.organizationName} />
     <p class="card" role="status">Загружаем раздел…</p>
   {:then module}
     <svelte:component this={module.default} {session} {reads} onOpenServices={() => onNavigate("services")} />
   {:catch}
-    <PageHeader title="Мастера" organization={session.organizationName} />
+    <PageHeader title="Команда" organization={session.organizationName} />
     {@render loadFailure()}
   {/await}
 {:else if screen === "locations"}
