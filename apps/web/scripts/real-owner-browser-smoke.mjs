@@ -914,9 +914,9 @@ async function main() {
     await evaluate(cdp, "window.__kukiNavigationMarker=1");
     await button(cdp, "Услуги");
     await requireDom(cdp, "owner click updates path without reload",
-      "location.pathname==='/services' && window.__kukiNavigationMarker===1 && document.body.innerText.includes('Услуги салона')");
+      "location.pathname==='/services' && window.__kukiNavigationMarker===1 && document.body.innerText.includes('Услуги и цены')");
     await requireDom(cdp, "only one owner page title",
-      "document.querySelectorAll('main h1').length===1 && document.querySelector('[data-component=PageHeader] h1').textContent==='Услуги салона'");
+      "document.querySelectorAll('main h1').length===1 && document.querySelector('[data-component=PageHeader] h1').textContent==='Услуги и цены'");
     await requireDom(cdp, "service action ready",
       "[...document.querySelectorAll('[data-component=PageHeader] button')].some(b=>b.textContent.trim()==='Новая услуга'&&!b.disabled)");
     await button(cdp, "Новая услуга");
@@ -998,10 +998,17 @@ async function main() {
     await button(cdp, "Сбросить фильтры");
     await requireDom(cdp, "reset restores catalog", "document.querySelector('.service-directory input').value==='' && document.querySelector('.list-items [data-component=RecordRow]') && [...document.querySelectorAll('.service-directory [aria-pressed=true]')].some(b=>b.textContent.trim()==='Все')");
     assert.equal(responses.filter(r=>r.path.endsWith("/services")).length,serviceReadsBeforeFilter,"Filtering must use the existing server snapshot");
-    for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+    for (const [width,height] of [[320,568],[375,812],[768,900],[1366,900],[1440,900]]) {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"RC9.4 service directory "+width+"px");
       await checkLabeledControls(cdp,"RC9.4 service directory "+width+"px");
+      const geometry=await evaluate(cdp,`(()=>{
+        const catalog=document.querySelector('.service-catalog')?.getBoundingClientRect();
+        const workspace=document.querySelector('.service-workspace')?.getBoundingClientRect();
+        const editor=document.querySelector('.service-workspace .owner-form-panel')?.getBoundingClientRect();
+        return !!catalog&&!!workspace&&!!editor&&Math.abs(catalog.width-workspace.width)<=1&&editor.top>=catalog.bottom;
+      })()`);
+      assert.ok(geometry,"Services catalog must span workspace with editor below at "+width+"px");
     }
     await viewport(cdp,375,812);
     await captureRealVisual(cdp,"B-06-service-directory");
