@@ -12,6 +12,7 @@
   import {
     WorkspaceOverviewFailure,
     type RealWorkspaceOverview,
+    type WorkspaceLocation,
   } from "../workspace-overview-api";
 
   export let session: VerifiedOwnerSession;
@@ -113,7 +114,7 @@
   <div class="alert-error" role="alert"><p>{error}</p></div>
 {:else if overview}
   <OwnerDayOverview {session} {reads} locations={overview.locations} bind:selectedId={selectedDayBranch} {onOpenCalendar}>
-    {#snippet supportingContent(supportLocations)}
+    {#snippet supportingContent(supportLocations: readonly WorkspaceLocation[])}
       <section class="overview-focus">
         <span class="overview-focus-kicker">Настройка салона</span>
         <h2>Подготовьте салон к записи</h2>
