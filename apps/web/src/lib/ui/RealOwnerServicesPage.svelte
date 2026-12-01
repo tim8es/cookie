@@ -199,7 +199,7 @@
   });
 </script>
 
-<PageHeader title="Услуги салона" organization={session.organizationName}
+<PageHeader title="Услуги и цены" organization={session.organizationName}
   description="Новые услуги доступны клиентам после публикации.">
   {#snippet secondaryActions()}
     <ActionButton onclick={() => void refresh()} disabled={loading || saving}>Обновить</ActionButton>
@@ -226,8 +226,8 @@
   <div class="alert-ok" role="status"><p>{notice}</p></div>
 {/if}
 
-<div class="workspace-grid">
-  <section class="card">
+<div class="service-workspace">
+  <section class="card service-catalog" aria-label="Каталог услуг">
     <div class="card-title">
       <h2>Сохранённые услуги</h2>
       {#if loaded && !loading}<span class="counter-pill">{services.length}</span>{/if}
@@ -240,12 +240,14 @@
           actionLabel={!saving && !uncertain && !stale && !editing ? "Добавить услугу" : undefined}
           onAction={() => editor?.focusName()} />
       {:else if loaded}
-        <div class="rhythm-stack service-directory" aria-label="Фильтры услуг">
+        <div class="service-directory" aria-label="Фильтры услуг">
           <label class="field">Поиск услуг
             <Input type="search" bind:value={query} placeholder="Название услуги" />
           </label>
-          <Segment label="Статус услуги" options={statusOptions} selected={status} onSelect={selectStatus} />
-          <p class="rhythm-muted" role="status">Найдено: {visibleServices.length} из {services.length}</p>
+          <div class="service-filter-status">
+            <Segment label="Статус услуги" options={statusOptions} selected={status} onSelect={selectStatus} />
+            <p class="rhythm-muted" role="status">Найдено: {visibleServices.length} из {services.length}</p>
+          </div>
         </div>
         {#if visibleServices.length === 0}
           <EmptyState title="Услуги не найдены" description="Измените поиск или статус."
@@ -299,3 +301,39 @@
     {/if}
   {/if}
 </div>
+
+<style>
+  .service-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 16px;
+    min-width: 0;
+  }
+  .service-catalog {
+    min-width: 0;
+  }
+  .service-directory {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .service-filter-status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    min-width: 0;
+  }
+  .service-filter-status p {
+    margin: 0;
+  }
+  @media (min-width: 900px) {
+    .service-directory {
+      grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr);
+      align-items: end;
+    }
+  }
+</style>
