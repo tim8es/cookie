@@ -166,6 +166,7 @@ const visualStates = {
   "B-01-role-choice": { screen:"B-01", actor:"anonymous", state:"role-choice" },
   "B-03-empty-day": { screen:"B-03", actor:"owner", state:"authorized-empty-day" },
   "B-04-month": { screen:"B-04", actor:"owner", state:"authorized-month-summary" },
+  "B-05-confirmed-detail": { screen:"B-05", actor:"owner", state:"authorized-confirmed-inline-detail", scrollAnchor:"owner-visit-card" },
   "B-06-service-directory": { screen:"B-06", actor:"owner", state:"populated-directory" },
   "B-07-staff-directory": { screen:"B-07", actor:"owner", state:"populated-directory" },
   "B-08-published-schedule": { screen:"B-08", actor:"owner", state:"published-shift" },
@@ -181,7 +182,9 @@ async function captureRealVisual(cdp, key) {
     for (const [width,height] of visualWidths) {
       await viewport(cdp,width,height);
       const metadata = await evaluate(cdp,`(async()=>{
-        window.scrollTo(0,0);
+        if (${JSON.stringify(key)}==="B-05-confirmed-detail") {
+          document.querySelector(".owner-visit-card")?.scrollIntoView({block:"start",behavior:"instant"});
+        } else window.scrollTo(0,0);
         await document.fonts.ready;
         await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
         return {width:innerWidth,height:innerHeight,dpr:devicePixelRatio,
@@ -194,6 +197,28 @@ async function captureRealVisual(cdp, key) {
       assert.equal(metadata.height,height);
       assert.equal(metadata.dpr,1);
       await checkWidth(cdp,"real visual "+key+" "+width);
+      if (key==="B-05-confirmed-detail") {
+        const layout=await evaluate(cdp,`(()=>{
+          const card=document.querySelector(".owner-visit-card");
+          const hero=card?.querySelector(".owner-visit-heading");
+          const person=card?.querySelector(".owner-visit-person");
+          const price=card?.querySelector(".owner-visit-price");
+          const actions=card?.querySelector(".owner-visit-actions");
+          const rect=node=>node?.getBoundingClientRect();
+          const controls=[...actions?.querySelectorAll("button")??[]];
+          const move=controls.find(b=>b.textContent.trim()==="Перенести время");
+          const cancel=controls.find(b=>b.textContent.trim()==="Отменить запись");
+          return {present:!!(hero&&person&&price&&actions),
+            ordered:!!hero&&!!person&&!!price&&!!actions&&rect(hero).bottom<=rect(person).top+1&&rect(person).bottom<=rect(price).top+1&&rect(price).bottom<=rect(actions).top+1,
+            timeVisible:!!hero?.querySelector(".owner-visit-time strong")?.textContent.trim(),
+            inViewport:!!hero&&rect(hero).bottom>0&&rect(hero).top<innerHeight,
+            noInternalOverflow:!!card&&card.scrollWidth<=card.clientWidth+1,
+            controlsFit:controls.every(b=>rect(b).height>=44&&rect(b).width<=card.clientWidth+1),
+            actionOrder:!move||!cancel||!!(move.compareDocumentPosition(cancel)&Node.DOCUMENT_POSITION_FOLLOWING)};
+        })()`);
+        assert.ok(layout.present&&layout.ordered&&layout.timeVisible&&layout.inViewport&&layout.noInternalOverflow&&layout.controlsFit&&layout.actionOrder,
+          "Visit detail composition failed at "+width+": "+JSON.stringify(layout));
+      }
       const screenshot=await cdp.send("Page.captureScreenshot",{
         format:"png",fromSurface:true,captureBeyondViewport:false,
       });
@@ -1508,6 +1533,7 @@ async function main() {
     await requireDom(cdp,"real day timeline contains persisted booking","document.querySelectorAll('.owner-day-timeline .owner-timeline-button').length===1 && document.querySelector('.owner-timeline-button')?.getAttribute('aria-label')?.includes('Synthetic E2E Edited Service')");
     await evaluate(cdp,"document.querySelector('.owner-timeline-button').click()");
     await requireDom(cdp,"timeline opens protected existing detail","document.querySelector('.owner-booking-detail dl')?.innerText.includes("+JSON.stringify(bookingId)+")");
+    await captureRealVisual(cdp,"B-05-confirmed-detail");
     await checkWidth(cdp,"real day timeline");
     const availabilityReads = responses.filter(r=>r.path.endsWith("/staging-availability")).length;
     await button(cdp,"Проверить доступные интервалы");
