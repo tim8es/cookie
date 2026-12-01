@@ -1314,6 +1314,8 @@ async function main() {
     );
     assert.deepEqual(publication.rows[0], {receipts:1,seats:1,shifts:0});
     assert.ok(responses.some(r=>r.status===201&&r.path.endsWith("/staging-publication")));
+    await requireDom(cdp,"team counts reflect confirmed activation",
+      "document.querySelector('.team-counts')?.innerText.includes('1 активировано') && document.querySelector('.team-counts')?.innerText.includes('0 черновиков')");
     await checkWidth(cdp, "activated staging staff");
     await button(cdp, "Расписание");
     await requireDom(cdp, "draft ready for explicit publication", "document.querySelector('.schedule-summary')?.innerText.includes('Черновик') && Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Подготовить публикацию')");
