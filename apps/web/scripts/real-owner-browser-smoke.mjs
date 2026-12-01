@@ -1118,7 +1118,7 @@ async function main() {
     await poll("schedule editor loaded on demand", () =>
       responses.some((r) => scheduleChunk(r) && r.status === 200));
     await requireDom(cdp, "real schedule loaded with assigned branch",
-      "document.querySelector('h1')?.textContent.trim()==='Расписание' && document.querySelectorAll('.owner-form input[type=datetime-local]').length===2 && " +
+      "document.querySelector('h1')?.textContent.trim()==='Рабочий график' && document.querySelectorAll('.owner-form input[type=datetime-local]').length===2 && " +
       "document.querySelector('.owner-form .owner-form-note')?.innerText.includes(" + JSON.stringify(BRANCH_ZONE) + ")");
     await checkWidth(cdp, "real schedule 375px");
     await checkLabeledControls(cdp, "real schedule form");
@@ -1330,6 +1330,23 @@ async function main() {
       await checkWidth(cdp,"RC9.4 schedule directory "+width+"px");
       await checkLabeledControls(cdp,"RC9.4 schedule directory "+width+"px");
     }
+    await viewport(cdp,375,812);
+    const weekReadCount=responses.filter(r=>r.path.endsWith("/shift-plans")||r.path.endsWith("/staging-shift-publication")).length;
+    await fill(cdp,".schedule-week input[type=date]",date,"change");
+    await requireDom(cdp,"published shift visible in branch-local week",
+      "!!document.querySelector('.week-mobile [data-week-date="+JSON.stringify(date)+"] [data-week-state=published]')");
+    for(const [width,height] of [[320,568],[375,812],[768,900],[1366,900],[1440,900]]) {
+      await viewport(cdp,width,height);
+      await checkWidth(cdp,"RC9.4 week grid "+width+"px");
+      const grid=await evaluate(cdp,`(()=>{
+        const desktop=document.querySelector('.week-desktop');
+        const mobile=document.querySelector('.week-mobile');
+        return {desktop:!!desktop?.getClientRects().length,mobile:!!mobile?.getClientRects().length,
+          columns:desktop?.querySelectorAll('[role=columnheader]').length,days:mobile?.querySelectorAll('.week-mobile-day').length};
+      })()`);
+      assert.deepEqual(grid,{desktop:width>=1100,mobile:width<1100,columns:8,days:7});
+    }
+    assert.equal(responses.filter(r=>r.path.endsWith("/shift-plans")||r.path.endsWith("/staging-shift-publication")).length,weekReadCount,"Week projection must not issue new shift requests");
     await viewport(cdp,375,812);
     await captureRealVisual(cdp,"B-08-published-schedule");
     const shifts = await pool.query("SELECT id::text,active FROM cookie_scheduling.shift_windows WHERE tenant_id=$1::uuid",[owner.tenantId]);

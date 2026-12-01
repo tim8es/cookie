@@ -17,6 +17,7 @@
   import { LocationApiFailure, type RealLocation } from "../locations-api";
   import { createShiftPlan, ShiftPlanError, shiftPlanSaveIsUncertain, type ShiftPlan } from "../shift-plans-api";
   import StagingAvailabilityPanel from "./StagingAvailabilityPanel.svelte";
+  import OwnerScheduleWeek from "./OwnerScheduleWeek.svelte";
   import { readStagingPublicationCapacity } from "../staging-publication-api";
   import { publishStagingShift, readPublishedShifts, type PublishedShift } from "../staging-shift-publication-api";
 
@@ -54,6 +55,9 @@
   let filterLocationId = "";
   $: staffById = new Map(staff.map(member => [member.id, member]));
   $: locationById = new Map(locations.map(location => [location.id, location]));
+  $: weekNames = new Map(staff.map(member => [member.id, member.displayName]));
+  $: weekBranches = new Map(locations.map(location => [location.id, location.displayName]));
+  $: weekZones = new Map(locations.map(location => [location.id, location.timeZone]));
   $: visiblePlans = plans.filter(plan => (!filterStaffId || plan.staffId === filterStaffId) &&
     (!filterLocationId || plan.locationId === filterLocationId));
   $: visiblePublished = published.filter(shift => (!filterStaffId || shift.staffId === filterStaffId) &&
@@ -244,7 +248,7 @@
   onMount(() => { void refresh(); });
 </script>
 
-<PageHeader title="Расписание" organization={session.organizationName}
+<PageHeader title="Рабочий график" organization={session.organizationName}
   description="Смены планируются в часовом поясе филиала. Черновики не открывают запись клиентам.">
   {#snippet secondaryActions()}
     <ActionButton onclick={() => void refresh()} disabled={loading || saving || publishing || saveUncertain}>Обновить</ActionButton>
@@ -265,7 +269,13 @@
 {/if}
 {#if saveError}<div class="alert-error" role="alert"><p>{saveError}</p></div>{/if}
 {#if notice}<div class="alert-ok" role="status"><p>{notice}</p></div>{/if}
-<div class="workspace-grid">
+{#if loaded && !loading}
+  <OwnerScheduleWeek shifts={[...visiblePlans, ...visiblePublished]}
+    names={weekNames} branches={weekBranches} zones={weekZones}
+    incomplete={hasMore || publishedHasMore || !!publicationError}
+    displayTime={(instant, id) => displayTime(instant, locationById.get(id))} />
+{/if}
+<div class="schedule-workspace">
   <section class="card schedule-directory-panel">
     <ThemeScope>
       {#if loaded && !loading}
@@ -402,6 +412,12 @@
 {/if}
 
 <style>
+  .schedule-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    min-width: 0;
+  }
   .schedule-directory-panel,
   .schedule-record-content,
   .schedule-directory,
