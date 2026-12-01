@@ -1433,6 +1433,8 @@ async function main() {
     await button(cdp,"Продолжить");
     await button(cdp,"Продолжить");
     await requireDom(cdp,"slot is not reserved","document.querySelector("+JSON.stringify(panel+" .customer-choice-summary")+")?.innerText.includes('Время не забронировано')");
+    await requireDom(cdp,"review displays the branch-local service interval",
+      "document.querySelector("+JSON.stringify(panel+" .customer-choice-summary")+")?.innerText.includes("+JSON.stringify(date+" · 10:00")+") && document.querySelector("+JSON.stringify(panel+" .customer-choice-summary")+")?.innerText.includes('10:50')");
     for (const [width, height] of [[320, 568], [375, 812], [768, 900], [1280, 800]]) {
       await viewport(cdp, width, height);
       await checkWidth(cdp, "booking review " + width + "px");
