@@ -52,6 +52,7 @@
     { id: "bookable", label: "Активированы" },
     { id: "draft", label: "Черновики" },
   ];
+  $: activatedCount = staff.filter(member => member.bookable).length;
   $: normalizedQuery = query.trim().normalize("NFC").toLocaleLowerCase("ru-RU");
   $: locationNames = new Map(locations.map(item => [item.id, item.displayName]));
   $: serviceNames = new Map(services.map(item => [item.id, item.displayName]));
@@ -199,7 +200,7 @@
   });
 </script>
 
-<PageHeader title="Мастера" organization={session.organizationName}
+<PageHeader title="Команда" organization={session.organizationName}
   description="Настройте профили мастеров, их услуги и филиалы.">
   {#snippet secondaryActions()}
     <ActionButton onclick={() => void refresh()} disabled={loading || saving || publicationPending || !!pendingKey}>Обновить</ActionButton>
@@ -228,8 +229,8 @@
   <div class="alert-ok" role="status"><p>{notice}</p></div>
 {/if}
 
-<div class="workspace-grid">
-  <section class="card">
+<div class="team-workspace">
+  <section class="card team-directory" aria-label="Команда салона">
     <div class="card-title">
       <h2>Профили мастеров</h2>
       {#if loaded && !loading}<span class="counter-pill">{staff.length}</span>{/if}
@@ -242,7 +243,11 @@
           actionLabel={!pendingKey && !saving && !publicationPending && locations.length && services.length ? "Добавить профиль" : undefined}
           onAction={() => staffNameInput?.focus()} />
       {:else if loaded}
-        <div class="rhythm-stack staff-directory" aria-label="Фильтры мастеров">
+        <p class="team-counts" aria-label="Состояние команды">
+          <span><strong>{activatedCount}</strong> активировано</span>
+          <span><strong>{staff.length - activatedCount}</strong> черновиков</span>
+        </p>
+        <div class="staff-directory" aria-label="Фильтры мастеров">
           <label class="field">Поиск мастеров
             <Input type="search" bind:value={query} placeholder="Имя или специализация" />
           </label>
@@ -254,8 +259,10 @@
               {/each}
             </select>
           </label>
-          <Segment label="Статус мастера" options={statusOptions} selected={status} onSelect={selectStatus} />
-          <p class="rhythm-muted" role="status">Найдено: {visibleStaff.length} из {staff.length}</p>
+          <div class="team-filter-status">
+            <Segment label="Статус мастера" options={statusOptions} selected={status} onSelect={selectStatus} />
+            <p class="rhythm-muted" role="status">Найдено: {visibleStaff.length} из {staff.length}</p>
+          </div>
         </div>
         {#if visibleStaff.length === 0}
           <EmptyState title="Мастера не найдены" description="Измените поиск или фильтры."
@@ -308,3 +315,55 @@
       await refresh();
     }} />
 {/if}
+
+<style>
+  .team-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 16px;
+    min-width: 0;
+  }
+  .team-directory {
+    min-width: 0;
+  }
+  .team-counts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 18px;
+    margin: 0 0 12px;
+    color: var(--rhythm-muted);
+    font-size: 13px;
+  }
+  .team-counts strong {
+    color: var(--rhythm-ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .staff-directory {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .team-filter-status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    min-width: 0;
+  }
+  .team-filter-status p {
+    margin: 0;
+  }
+  @media (min-width: 900px) {
+    .staff-directory {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: end;
+    }
+    .team-filter-status {
+      grid-column: 1 / -1;
+    }
+  }
+</style>

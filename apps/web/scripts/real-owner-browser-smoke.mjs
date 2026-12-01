@@ -1053,7 +1053,7 @@ async function main() {
       "document.querySelector('.owner-calendar select')?.value==="+JSON.stringify(locationId)+" && document.querySelector('.owner-calendar input[type=date]')?.disabled===false");
 
     await button(cdp, "Мастера");
-    await requireDom(cdp, "real staff page", "document.querySelector('h1')?.textContent.trim()==='Мастера'");
+    await requireDom(cdp, "real staff page", "document.querySelector('h1')?.textContent.trim()==='Команда'");
     await requireDom(cdp, "real staff form", "document.querySelectorAll('.owner-form select').length===2");
     await checkWidth(cdp, "real staff 375px");
     await checkLabeledControls(cdp, "real staff form");
@@ -1085,10 +1085,19 @@ async function main() {
     await button(cdp, "Сбросить фильтры");
     await requireDom(cdp, "staff filters reset", "document.querySelector('.staff-directory input').value==='' && document.querySelector('.staff-directory select').value==='' && document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Staff')");
     assert.equal(responses.filter(r=>r.path.endsWith("/staff")||r.path.endsWith("/services")).length,staffReadsBeforeFilter,"Staff filtering must not request new data");
-    for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+    await requireDom(cdp,"team counts reflect persisted draft",
+      "document.querySelector('.team-counts')?.innerText.includes('0 активировано') && document.querySelector('.team-counts')?.innerText.includes('1 черновиков')");
+    for (const [width,height] of [[320,568],[375,812],[768,900],[1366,900],[1440,900]]) {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"RC9.4 staff directory "+width+"px");
       await checkLabeledControls(cdp,"RC9.4 staff directory "+width+"px");
+      const geometry=await evaluate(cdp,`(()=>{
+        const directory=document.querySelector('.team-directory')?.getBoundingClientRect();
+        const workspace=document.querySelector('.team-workspace')?.getBoundingClientRect();
+        const editor=document.querySelector('.team-workspace .owner-form-panel')?.getBoundingClientRect();
+        return !!directory&&!!workspace&&!!editor&&Math.abs(directory.width-workspace.width)<=1&&editor.top>=directory.bottom;
+      })()`);
+      assert.ok(geometry,"Team directory must span workspace with editor below at "+width+"px");
     }
     await viewport(cdp,375,812);
     await captureRealVisual(cdp,"B-07-staff-directory");
@@ -1305,6 +1314,8 @@ async function main() {
     );
     assert.deepEqual(publication.rows[0], {receipts:1,seats:1,shifts:0});
     assert.ok(responses.some(r=>r.status===201&&r.path.endsWith("/staging-publication")));
+    await requireDom(cdp,"team counts reflect confirmed activation",
+      "document.querySelector('.team-counts')?.innerText.includes('1 активировано') && document.querySelector('.team-counts')?.innerText.includes('0 черновиков')");
     await checkWidth(cdp, "activated staging staff");
     await button(cdp, "Расписание");
     await requireDom(cdp, "draft ready for explicit publication", "document.querySelector('.schedule-summary')?.innerText.includes('Черновик') && Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Подготовить публикацию')");
