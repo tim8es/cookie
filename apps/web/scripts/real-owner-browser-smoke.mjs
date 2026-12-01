@@ -1347,6 +1347,42 @@ async function main() {
     await checkWidth(cdp,"real availability 375px");
     await checkWidth(cdp, "published staging schedule");
     await checkLabeledControls(cdp, "published staging schedule");
+    // Exercise the real server calculation with a nonzero buffer, without
+    // changing the existing zero-buffer booking and recovery fixtures below.
+    // Only this synthetic test tenant's catalog field is seeded temporarily.
+    const setPreviewBuffer = (minutes, previous) => pool.query(
+      "UPDATE cookie_catalog.services SET post_service_buffer_minutes=$3 WHERE tenant_id=$1::uuid AND id=$2::uuid AND post_service_buffer_minutes=$4",
+      [owner.tenantId,beforeRestart.serviceId,minutes,previous],
+    );
+    assert.equal((await setPreviewBuffer(15,0)).rowCount,1);
+    try {
+      const previewRequestCount = responses.filter(r=>r.path.endsWith("/staging-availability")&&r.status===200).length;
+      await button(cdp,"Проверить слоты");
+      await requireDom(cdp,"nonzero server buffer reduces availability to 28 slots",
+        "document.body.innerText.includes('Найдено слотов: 28.')");
+      await requireDom(cdp,"nonzero buffer displays actual service and occupancy timestamps",
+        "(()=>{const rows=[...document.querySelectorAll('.availability-preview [data-slot-start]')];const fmt=new Intl.DateTimeFormat('ru-RU',{timeZone:"+JSON.stringify(BRANCH_ZONE)+",year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',timeZoneName:'shortOffset'});return rows.length===28&&rows.every(r=>{const start=Date.parse(r.dataset.slotStart),end=Date.parse(r.dataset.slotEnd),occupied=Date.parse(r.dataset.slotOccupiedUntil);return end-start===50*60000&&occupied-end===15*60000&&r.querySelector('[data-slot-service]')?.textContent.trim()===('Услуга: '+fmt.format(start)+' – '+fmt.format(end))&&r.querySelector('[data-slot-occupancy]')?.textContent.trim()===('Мастер занят до: '+fmt.format(occupied));});})()");
+      const visibleSlots=await evaluate(cdp,"[...document.querySelectorAll('.availability-preview [data-slot-start]')].map(r=>({start:r.dataset.slotStart,end:r.dataset.slotEnd,occupied:r.dataset.slotOccupiedUntil}))");
+      const publishedWindow=await pool.query(
+        "SELECT start_at,end_at FROM cookie_scheduling.shift_windows WHERE tenant_id=$1::uuid AND id=$2::uuid AND active",
+        [owner.tenantId,shifts.rows[0].id],
+      );
+      assert.equal(publishedWindow.rowCount,1);
+      const windowStart=Date.parse(publishedWindow.rows[0].start_at);
+      const windowEnd=Date.parse(publishedWindow.rows[0].end_at);
+      assert.equal(Date.parse(visibleSlots[0].start),windowStart);
+      assert.ok(visibleSlots.every(slot=>Date.parse(slot.occupied)<=windowEnd));
+      assert.ok(Date.parse(visibleSlots.at(-1).occupied)+15*60000>windowEnd,
+        "Next grid start must not fit including the buffer");
+      assert.equal(responses.filter(r=>r.path.endsWith("/staging-availability")&&r.status===200).length,previewRequestCount+1);
+      await checkWidth(cdp,"nonzero buffer preview 375px");
+    } finally {
+      assert.equal((await setPreviewBuffer(0,15)).rowCount,1);
+    }
+    await button(cdp,"Проверить слоты");
+    await requireDom(cdp,"restored zero buffer uses fresh server preview",
+      "document.body.innerText.includes('Найдено слотов: 29.') && [...document.querySelectorAll('.availability-preview [data-slot-start]')].length===29 && [...document.querySelectorAll('.availability-preview [data-slot-start]')].every(r=>r.dataset.slotEnd===r.dataset.slotOccupiedUntil)");
+    console.log("PASS actual owner availability: nonzero 15-minute buffer, service/occupancy text, shift end bound and restored zero-buffer preview.");
     await button(cdp, "Выйти");
     await requireDom(cdp, "logout before shift persistence check", "document.body.innerText.includes('Вы вышли')");
     await stopServer(api);
