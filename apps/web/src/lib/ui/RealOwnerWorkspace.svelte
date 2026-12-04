@@ -36,6 +36,12 @@
 {/snippet}
 
 {#if screen === "home"}
+  {#await import("./PublicBookingLink.svelte") then module}
+    <svelte:component this={module.default} {session} />
+  {/await}
+{/if}
+
+{#if screen === "home"}
   {#await ownerRouteLoaders.home()}
     <PageHeader title="Обзор" organization={session.organizationName} />
     <p class="card" role="status">Загружаем раздел…</p>

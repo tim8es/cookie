@@ -1,0 +1,311 @@
+"""Local-only browser verification. Use a dedicated, migrated synthetic cookie_ci."""
+import email
+import json
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from urllib.error import HTTPError
+from email.utils import parseaddr
+import os
+import queue
+import re
+import secrets
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+from urllib.parse import urlsplit
+from aiosmtpd.controller import Controller
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
+
+root = Path(__file__).resolve().parent
+repo = root.parents[1]
+url = urlsplit(os.environ["TEST_DATABASE_URL"])
+assert url.hostname == "127.0.0.1" and url.path == "/cookie_ci"
+def port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+class Mailbox:
+    def __init__(self):
+        self.messages = queue.Queue()
+    async def handle_DATA(self, server, session, envelope):
+        self.messages.put(envelope.content)
+        return "250 accepted"
+
+mail = Mailbox()
+smtp_port = port()
+smtp = Controller(mail, hostname="127.0.0.1", port=smtp_port)
+api_port = port()
+origin = f"http://127.0.0.1:{api_port}"
+with tempfile.TemporaryDirectory() as tmp:
+    mta = Path(tmp) / "sendmail"
+    mta.write_text(f"""#!/usr/bin/python3
+import smtplib, sys
+from email import message_from_bytes
+msg = message_from_bytes(sys.stdin.buffer.read())
+with smtplib.SMTP('127.0.0.1',{smtp_port},timeout=5) as smtp:
+    smtp.send_message(msg)
+""")
+    mta.chmod(0o700)
+    env = dict(PATH=os.environ["PATH"], DATABASE_URL=os.environ["TEST_DATABASE_URL"], TEST_DATABASE_URL=os.environ["TEST_DATABASE_URL"], PGPASSWORD=os.environ["PGPASSWORD"], HOST="127.0.0.1", PORT=str(api_port),
+               COOKIE_PUBLIC_ORIGIN="https://kuki.example.invalid", COOKIE_EMAIL_AUTH_MODE="enabled",
+               COOKIE_AUTH_MAIL_SENDMAIL_PATH=str(mta), COOKIE_AUTH_MAIL_FROM="kuki@example.invalid",
+               COOKIE_AUTH_SECURITY_AUDIT_RETENTION_SECONDS="3600", COOKIE_WEB_DIST=str(repo/"apps/web/dist"))
+    for name in ["COOKIE_AUTH_EMAIL_FINGERPRINT_SECRET","COOKIE_AUTH_MAIL_ADMISSION_SECRET","COOKIE_AUTH_MAIL_ENCRYPTION_KEY"]:
+        env[name] = secrets.token_hex(32)
+    env["COOKIE_STAGING_PUBLICATION_MODE"]="enabled"
+    env["COOKIE_STAGING_CUSTOMER_BOOKING_MODE"]="enabled"
+    env["COOKIE_PUBLIC_BOOKING_MODE"]="enabled"
+    env["COOKIE_STAGING_CUSTOMER_CANCEL_CUTOFF_MINUTES"]="60"
+    env["COOKIE_STAGING_CUSTOMER_RESCHEDULE_CUTOFF_MINUTES"]="30"
+    smtp.start()
+    api = subprocess.Popen(["node","dist/apps/api/src/main.js"],cwd=repo,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            if api.poll() is not None:
+                raise RuntimeError("API exited during startup")
+            try:
+                with urllib.request.urlopen(origin+"/health/ready",timeout=1) as res:
+                    if res.status == 200: break
+            except OSError: time.sleep(.1)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ["COOKIE_BROWSER_BINARY"],args=["--no-sandbox","--disable-dev-shm-usage"])
+            evidence=Path(os.environ["BOOKING_RESULT"]).parent/"screens"
+            evidence.mkdir()
+            records=[]
+            def capture(page,state,focus):
+                previous=page.viewport_size
+                for width,height in [(375,812),(1366,900)]:
+                    page.set_viewport_size({"width":width,"height":height})
+                    page.evaluate("document.fonts.ready.then(()=>true)")
+                    focus.scroll_into_view_if_needed()
+                    assert focus.is_visible()
+                    box=focus.bounding_box()
+                    assert box and box["x"]>=-1 and box["x"]+box["width"]<=width+1,(state,box)
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),(state,width)
+                    file=f"{state}-{width}.png"
+                    page.screenshot(path=evidence/file,animations="disabled")
+                    records.append(dict(state=state,width=width,height=height,file=file,route=urlsplit(page.url).path))
+                page.set_viewport_size(previous)
+            def signup(role):
+                ctx=browser.new_context(locale="ru-RU",timezone_id="UTC",device_scale_factor=1,color_scheme="light")
+                assert not ctx.cookies()
+                page=ctx.new_page()
+                page.set_default_timeout(12000)
+                page.goto(origin)
+                def click(label):
+                    page.get_by_role("button",name=label,exact=True).click()
+                address=secrets.token_hex(10)+"@example.invalid"
+                password=secrets.token_urlsafe(32)
+                click(role)
+                click("Создать учётную запись")
+                page.locator("#identity-email").fill(address)
+                click("Отправить письмо для регистрации")
+                msg=email.message_from_bytes(mail.messages.get(timeout=20))
+                assert parseaddr(msg["To"])[1]==address
+                payload=msg.get_payload(decode=True).decode()
+                target=urlsplit(re.search(r'https://[^\s]+',payload).group())
+                assert target.hostname=="kuki.example.invalid" and target.path=="/register" and target.fragment.startswith("token=")
+                # Keep the challenge in the fragment; use the local origin for this fixture.
+                page.goto(origin+target.path+"#"+target.fragment)
+                page.locator("#registration-password").fill(password)
+                click("Создать учётную запись")
+                page.locator("#identity-email").fill(address)
+                page.locator("#identity-password").fill(password)
+                click("Войти по email")
+                page.get_by_text("Настройте kuki",exact=True).wait_for()
+                token=page.evaluate("""async()=> (await (await fetch('/v1/auth/browser-session',{headers:{'X-Kuki-Session':'1'}})).json()).accessToken""")
+                assert isinstance(token,str) and token.startswith("is_")
+                return page,token
+
+            owner,owner_token=signup("Я представляю бизнес")
+            if owner.get_by_role("button",name="Я представляю бизнес",exact=True).is_visible():
+                owner.get_by_role("button",name="Я представляю бизнес",exact=True).click()
+            owner.locator("#organization-name").fill("Synthetic salon A")
+            owner.locator("#location-name").fill("Synthetic A location")
+            owner.locator("#identity-time-zone").select_option("UTC")
+            with owner.expect_response(lambda r:r.url.endswith("/v1/auth/owner/workspace") and r.request.method=="POST") as response:
+                owner.get_by_role("button",name="Создать кабинет бизнеса",exact=True).click()
+            assert response.value.status==201
+            org=response.value.json()
+            tenant,loc=org["tenantId"],org["locationId"]
+            seeded=subprocess.run(["node",str(root/"stand.mjs"),tenant,loc],cwd=repo,env=env,capture_output=True,text=True)
+            if seeded.returncode != 0: raise RuntimeError("synthetic fixture seed failed: "+seeded.stderr)
+            fixture=json.loads(seeded.stdout)
+            service_id,staff_id=fixture["serviceId"],fixture["staffId"]
+            owner.goto(origin)
+            button=owner.get_by_role("button",name="Опубликовать ссылку",exact=True)
+            for _ in range(70):
+                if button.is_visible():break
+                for sel in ['.identity-organization-list button','button:has-text("Я представляю бизнес")','.real-owner-nav button[data-screen=home]']:
+                    el=owner.locator(sel).first
+                    if el.is_visible():
+                        try:
+                            el.click(timeout=500)
+                            break
+                        except PlaywrightTimeout:
+                            continue
+                owner.wait_for_timeout(150)
+            assert button.is_visible()
+            owner.context.grant_permissions(["clipboard-read","clipboard-write"],origin=origin)
+            button.click()
+            link_input=owner.get_by_role("textbox",name="Ссылка для записи",exact=True)
+            link_input.wait_for()
+            assert link_input.get_attribute("readonly") is not None
+            owner.get_by_role("button",name="Скопировать",exact=True).click()
+            link=owner.evaluate("navigator.clipboard.readText()")
+            assert link==link_input.input_value() and urlsplit(link).path.startswith("/book/")
+            publication_id=urlsplit(link).path.rsplit("/",1)[1]
+            owner_token_response=urllib.request.Request(origin+"/v1/organizations/"+tenant+"/booking-link",method="GET",headers={"Authorization":"Bearer "+owner_token})
+            with urllib.request.urlopen(owner_token_response) as response: assert response.status==200
+            def api_json(path,token,method="GET",body=None,key=None):
+                headers={"Authorization":"Bearer "+token}
+                if body is not None: headers["Content-Type"]="application/json"
+                if key: headers["Idempotency-Key"]=key
+                request=urllib.request.Request(origin+path,method=method,headers=headers,data=None if body is None else json.dumps(body).encode())
+                try:
+                    with urllib.request.urlopen(request,timeout=12) as response:return response.status,json.load(response)
+                except HTTPError as error:return error.code,json.load(error)
+            unknown_id=str(uuid.uuid4())
+            assert api_json("/v1/public/booking/"+unknown_id,"")[0]==404
+            unknown_context=browser.new_context(locale="ru-RU",timezone_id="UTC",device_scale_factor=1,color_scheme="light")
+            unknown_page=unknown_context.new_page()
+            unknown_page.goto(origin+"/book/"+unknown_id)
+            unknown_page.get_by_text("Запись недоступна.",exact=True).wait_for()
+            unknown_context.close()
+            print("PASS ordinary owner UI published and copied the persistent link",flush=True)
+            ctx=browser.new_context(locale="ru-RU",timezone_id="UTC",device_scale_factor=1,color_scheme="light")
+            assert not ctx.cookies()
+            customer=ctx.new_page()
+            customer.set_default_timeout(10000)
+            customer.goto(link)
+            customer.get_by_text("Цена: 100 ₽").wait_for()
+            customer.get_by_label("Дата записи").fill("2090-03-01")
+            customer.get_by_role("button",name="Показать время").click()
+            customer.get_by_label("Доступное время").select_option("2090-03-01T09:00:00.000Z")
+            click=lambda label:customer.get_by_role("button",name=label,exact=True).click()
+            click("Продолжить ко входу")
+            subprocess.run(["node",str(root/"fixture-update.mjs")],cwd=repo,env=dict(env,SERVICE_ID=service_id),check=True)
+            address=secrets.token_hex(10)+"@example.invalid"
+            password=secrets.token_urlsafe(32)
+            click("Создать учётную запись")
+            customer.locator("#identity-email").fill(address)
+            click("Отправить письмо для регистрации")
+            msg=email.message_from_bytes(mail.messages.get(timeout=20))
+            assert parseaddr(msg["To"])[1]==address
+            target=urlsplit(re.search(r'https://[^\s]+',msg.get_payload(decode=True).decode()).group())
+            assert target.hostname=="kuki.example.invalid" and target.path=="/register" and target.fragment.startswith("token=")
+            customer.goto(origin+target.path+"#"+target.fragment)
+            customer.locator("#registration-password").fill(password)
+            click("Создать учётную запись")
+            customer.locator("#identity-email").fill(address)
+            customer.locator("#identity-password").fill(password)
+            click("Войти по email")
+            customer.get_by_role("checkbox").wait_for()
+            customer_token=customer.evaluate("""async()=> (await (await fetch('/v1/auth/browser-session',{headers:{'X-Kuki-Session':'1'}})).json()).accessToken""")
+            assert isinstance(customer_token,str) and customer_token.startswith("is_")
+            customer.get_by_role("checkbox").check()
+            click("Продолжить как клиент")
+            customer.get_by_role("heading",name="Подтверждение записи").wait_for()
+            customer.get_by_text("Цена: 120 ₽").wait_for()
+            with customer.expect_response(lambda r:r.url.endswith("/book") and r.request.method=="POST") as result:
+                click("Подтвердить запись")
+            assert result.value.status==201
+            receipt=result.value.json()
+            booking=receipt["bookingId"]
+            assert receipt["status"]=="Confirmed" and receipt["priceKopecks"]=="12000"
+            wrong_owner_status,_=api_json("/v1/organizations/"+tenant+"/booking-link",customer_token,"POST",{},str(uuid.uuid4()))
+            assert wrong_owner_status==403
+            keys=[str(uuid.uuid4()),str(uuid.uuid4())]
+            def concurrent_publish(key):
+                return api_json("/v1/organizations/"+tenant+"/booking-link",owner_token,"POST",{},key)
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                published=list(executor.map(concurrent_publish,keys))
+            assert all(status in (200,201) for status,_ in published),[(status,data.get("error")) for status,data in published]
+            assert all(data["publication"]["id"]==publication_id for _,data in published)
+            replay=concurrent_publish(keys[0])
+            assert replay[1]["publication"]["id"]==publication_id
+
+            customer.get_by_text(booking,exact=True).wait_for()
+            capture(customer,"customer-receipt",customer.get_by_text(booking,exact=True))
+            customer.get_by_role("link",name="Мои записи").click()
+            customer.locator('.identity-organization-list button, .customer-history li').first.wait_for()
+            chooser=customer.locator('.identity-organization-list button')
+            if chooser.count(): chooser.first.click()
+            record=customer.locator('.customer-history li[data-booking-id="'+booking+'"]')
+            record.wait_for(state="attached")
+            assert booking in record.locator('.history-id').text_content()
+            owner.goto(origin)
+            revoke_button=owner.get_by_role("button",name="Отозвать ссылку",exact=True)
+            for _ in range(70):
+                if revoke_button.is_visible():break
+                for sel in ['.identity-organization-list button','button:has-text("Я представляю бизнес")','.real-owner-nav button[data-screen=home]']:
+                    el=owner.locator(sel).first
+                    if el.is_visible():
+                        try:
+                            el.click(timeout=500)
+                            break
+                        except PlaywrightTimeout:
+                            continue
+                owner.wait_for_timeout(150)
+            revoke_button.wait_for()
+            race_key=str(uuid.uuid4())
+            def race_booking():
+                return api_json("/v1/public/booking/"+publication_id+"/book",customer_token,"POST",{"serviceId":service_id,"staffId":staff_id,"startAt":"2090-03-01T09:30:00.000Z"},race_key)
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                race=executor.submit(race_booking)
+                revoke_button.click()
+                race_result=race.result(timeout=15)
+            assert race_result[0] in (201,404),race_result
+            race_booking_id=race_result[1].get("bookingId") if race_result[0]==201 else None
+            owner.get_by_text("Ссылка отозвана. Старый адрес больше не работает.",exact=True).wait_for()
+            old_status,_=api_json("/v1/public/booking/"+publication_id,owner_token)
+            assert old_status==404
+            republish=owner.get_by_role("button",name="Опубликовать ссылку",exact=True)
+            republish.click()
+            copy_reissued=owner.get_by_role("button",name="Скопировать",exact=True)
+            copy_reissued.wait_for()
+            copy_reissued.click()
+            new_link=owner.evaluate("navigator.clipboard.readText()")
+            new_publication_id=urlsplit(new_link).path.rsplit("/",1)[1]
+            assert new_publication_id != publication_id
+            new_status,_=api_json("/v1/public/booking/"+new_publication_id,owner_token)
+            assert new_status==200
+            customer.goto(link)
+            customer.get_by_text("Запись недоступна.",exact=True).wait_for()
+            saved=api_json("/v1/organizations/"+tenant+"/staging-customer-history",customer_token)
+            assert saved[0]==200 and {booking, *([race_booking_id] if race_booking_id else [])}.issubset({item["bookingId"] for item in saved[1]["bookings"]})
+            owner.goto(origin+"/calendar")
+            calendar=owner.locator('.owner-calendar')
+            if not calendar.is_visible():
+                owner.get_by_role("button",name="Я представляю бизнес",exact=True).click()
+                owner.get_by_role("button",name=re.compile("Synthetic salon A")).first.click()
+            calendar.wait_for()
+            calendar.locator('select').first.select_option(loc)
+            calendar.locator('input[type=date]').fill("2090-03-01")
+            calendar.locator('input[type=date]').dispatch_event("change")
+            owner_card=calendar.locator('.owner-booking-detail[data-booking-id="'+booking+'"]')
+            owner_card.wait_for(state="attached")
+            owner_card.get_by_role("button",name="Подробнее",exact=True).click()
+            owner_card.locator("dl").wait_for()
+            assert "09:00" in owner_card.locator("dl").inner_text()
+            if race_booking_id:
+                race_card=calendar.locator('.owner-booking-detail[data-booking-id="'+race_booking_id+'"]')
+                race_card.wait_for(state="attached")
+                race_card.get_by_role("button",name="Подробнее",exact=True).click()
+                race_card.locator("dl").wait_for()
+                assert "09:30" in race_card.locator("dl").inner_text()
+            Path(os.environ["BOOKING_RESULT"]).write_text(booking+"\n"+(race_booking_id or ""))
+            print("PASS owner revoke/reissue generated new link; old link denied; existing booking remains in client history and owner calendar",flush=True)
+            manifest=dict(sha=subprocess.check_output(["git","rev-parse","HEAD"],cwd=repo,text=True).strip(),
+                          browser=browser.version,locale="ru-RU",timezone="UTC",dpr=1,visualAcceptance="NOT RUN",records=records)
+            (evidence/"manifest.json").write_text(json.dumps(manifest,indent=2))
+            print("Diagnostic screenshots",len(records),evidence,flush=True)
+            browser.close()
+    finally:
+        api.terminate()
+        api.wait(timeout=8)
+        smtp.stop()

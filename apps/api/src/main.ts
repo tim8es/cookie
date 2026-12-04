@@ -35,9 +35,14 @@ const stagingAppearanceEnabled = parseControlledAppearanceMode(
   stagingPublicationEnabled,
 );
 // Customer mutations require a second explicit controlled-staging opt-in.
+const publicBookingEnabled = parseStagingPublicationMode(
+  process.env.COOKIE_PUBLIC_BOOKING_MODE,
+);
 const stagingCustomerBookingEnabled = parseStagingPublicationMode(
   process.env.COOKIE_STAGING_CUSTOMER_BOOKING_MODE,
 );
+if (publicBookingEnabled && !stagingCustomerBookingEnabled)
+  throw new Error("Public booking requires staging customer booking");
 if (stagingCustomerBookingEnabled && !stagingPublicationEnabled) {
   throw new Error("Staging customer booking requires staging publication");
 }
@@ -147,6 +152,11 @@ const app = createApp(pool, {
           verifier: tenantSessionVerifier,
           enabled: stagingPublicationEnabled,
           identitySessionProviders,
+        },
+        publicBookingRoutes: {
+          pool,
+          verifier: tenantSessionVerifier,
+          enabled: publicBookingEnabled,
         },
         stagingCustomerBookingRoutes: {
           pool,

@@ -187,17 +187,15 @@ async function checkSlot(
     staffId: input.staffId,
     locationId: input.locationId,
   };
-  const [shifts, blocked, occupiedResult] = await Promise.all([
-    lockActiveShiftWindows(client, scope),
-    lockActiveBlockedWindows(client, scope),
-    client.query<OccupiedRow>(
-      `SELECT location_id::text, start_at, occupied_until
-         FROM cookie_booking.bookings
-        WHERE tenant_id=$1::uuid AND staff_id=$2::uuid
-          AND status='Confirmed'`,
-      [input.actor.tenantId, input.staffId],
-    ),
-  ]);
+  const shifts = await lockActiveShiftWindows(client, scope);
+  const blocked = await lockActiveBlockedWindows(client, scope);
+  const occupiedResult = await client.query<OccupiedRow>(
+    `SELECT location_id::text, start_at, occupied_until
+       FROM cookie_booking.bookings
+      WHERE tenant_id=$1::uuid AND staff_id=$2::uuid
+        AND status='Confirmed'`,
+    [input.actor.tenantId, input.staffId],
+  );
 
   const occupied: StaffOccupancy[] = occupiedResult.rows.map((row) => ({
     organizationId: input.actor.tenantId,
@@ -254,8 +252,12 @@ export type StagingCustomerCreateBooking = CustomerSelection;
 export async function createStagingCustomerBooking(
   pool: Pool,
   input: StagingCustomerCreateBooking,
+  assertPublicationScope?: (client: PoolClient) => Promise<void>,
 ): Promise<ConfirmedBookingReceipt> {
-  return createBooking(pool, input, { kind: "staging" });
+  return createBooking(pool, input, {
+    kind: "staging",
+    assertPublicationScope,
+  });
 }
 
 async function createBooking(
@@ -263,7 +265,12 @@ async function createBooking(
   request: InternalCreateBooking | StagingCustomerCreateBooking,
   mode:
     | { kind: "internal"; assertEntitled: AssertBookingEntitlement }
-    | { kind: "staging" },
+    | {
+        kind: "staging";
+        assertPublicationScope:
+          | ((client: PoolClient) => Promise<void>)
+          | undefined;
+      },
 ): Promise<ConfirmedBookingReceipt> {
   const tenantId = request.actor.tenantId;
   const actorId = request.actor.identityId;
@@ -301,6 +308,7 @@ async function createBooking(
           },
           "staging.customer.booking.create",
         );
+        await mode.assertPublicationScope?.(client);
         customerId = context.customerId;
       } else {
         if (!("customerId" in request)) return invalid();
@@ -347,6 +355,8 @@ async function createBooking(
         if (existing.request_sha256 !== requestHash) {
           throw new CreateBookingFailure("IDEMPOTENCY_KEY_REUSED");
         }
+        if (mode.kind === "staging")
+          await mode.assertPublicationScope?.(client);
         return existing.result;
       }
 
@@ -465,6 +475,7 @@ async function createBooking(
         // and exact session/link locks are still held until acknowledged COMMIT.
         await lockLiveStagingGrant(client, tenantId);
         await readStagingCustomerContext(client, input.actor);
+        await mode.assertPublicationScope?.(client);
       }
       return result;
     });

@@ -28,6 +28,10 @@ import {
 } from "./staging-customer-cancellation-http.js";
 import { registerStagingCustomerBooking } from "./staging-customer-booking-http.js";
 import {
+  registerPublicBookingRoutes,
+  type PublicBookingDependencies,
+} from "./public-booking-http.js";
+import {
   registerStagingCustomerReschedule,
   type StagingRescheduleDependencies,
 } from "./staging-customer-reschedule-http.js";
@@ -119,6 +123,7 @@ export function createApp(
     readonly shiftPlanRoutes?: OwnerShiftPlanRouteDependencies;
     readonly stagingPublicationRoutes?: StagingPublicationDependencies;
     readonly stagingCustomerBookingRoutes?: StagingPublicationDependencies;
+    readonly publicBookingRoutes?: PublicBookingDependencies;
     readonly stagingCustomerCancellationRoutes?: StagingCancellationDependencies;
     readonly stagingCustomerRescheduleRoutes?: StagingRescheduleDependencies;
     readonly ownerCalendar?: OwnerCalendarDependencies;
@@ -287,6 +292,8 @@ export function createApp(
   // Independent opt-in. Normal runtime cannot mount this candidate yet.
   if (options.stagingCustomerBookingRoutes)
     registerStagingCustomerBooking(app, options.stagingCustomerBookingRoutes);
+  if (options.publicBookingRoutes)
+    registerPublicBookingRoutes(app, options.publicBookingRoutes);
   if (options.stagingCustomerCancellationRoutes)
     registerStagingCustomerCancellation(
       app,
