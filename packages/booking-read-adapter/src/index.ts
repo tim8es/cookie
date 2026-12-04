@@ -150,3 +150,10 @@ export async function readBookingAvailability(
     timeZone: settings.time_zone,
   };
 }
+
+export {
+  lockPublishedBookingScope,
+  readPublishedBookingCatalog,
+  readPublishedBookingScope,
+  readPublishedBookingSlots,
+} from "./publication-scope.js";
