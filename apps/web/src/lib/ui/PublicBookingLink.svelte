@@ -65,6 +65,14 @@
     <h2 id="booking-link-heading">Ссылка для записи</h2>
     {#if publication}
       <input aria-label="Ссылка для записи" readonly value={link} />
+      <Button
+        variant="outline"
+        href={link}
+        target="_blank"
+        rel="noopener noreferrer"
+        disabled={busy}
+        aria-label="Посмотреть как клиент (в новой вкладке)"
+      >Посмотреть как клиент</Button>
       <Button disabled={busy} onclick={copy}>Скопировать</Button>
       <Button variant="outline" disabled={busy} onclick={revoke}>Отозвать ссылку</Button>
     {:else}

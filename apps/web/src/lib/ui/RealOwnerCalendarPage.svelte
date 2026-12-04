@@ -313,8 +313,16 @@
       {/if}
     {#if !data.entries.length}
       <div class="empty-mini"><strong>За выбранный период записей нет</strong><p>Это не означает, что всё время доступно для бронирования.</p></div>
-    {:else}
-      <div class="list-items owner-calendar-groups" aria-label="Записи за выбранный период">
+    {/if}
+    {#if data.entries.length || data.days === 7}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to focus the labelled scroll region, including an empty week.) -->
+      <div
+        class="list-items owner-calendar-groups"
+        class:owner-calendar-week={data.days === 7}
+        role={data.days === 7 ? "region" : undefined}
+        aria-label={data.days === 7 ? "Записи на неделю" : undefined}
+        tabindex={data.days === 7 ? 0 : undefined}
+      >
         {#each groups as group (group.id)}
           <section class="owner-calendar-group">
             <h3>{group.label}</h3>
@@ -421,6 +429,16 @@
     font-size: 1rem;
     overflow-wrap: anywhere;
   }
+  @media (min-width: 901px) {
+    .owner-calendar-week {
+      grid-template-columns: repeat(7, minmax(168px, 1fr));
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(168px, 1fr);
+      overflow-x: auto;
+      overscroll-behavior-inline: contain;
+    }
+  }
+  .owner-calendar-week:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
   @media (max-width: 900px) {
     .owner-calendar-groups { grid-template-columns: minmax(0, 1fr); }
   }
