@@ -320,7 +320,7 @@
         class="list-items owner-calendar-groups"
         class:owner-calendar-week={data.days === 7}
         role={data.days === 7 ? "region" : undefined}
-        aria-label={data.days === 7 ? "Записи на неделю" : undefined}
+        aria-label="Записи за выбранный период"
         tabindex={data.days === 7 ? 0 : undefined}
       >
         {#each groups as group (group.id)}
