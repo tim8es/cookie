@@ -6,6 +6,11 @@ import {
   requireTenantPermission,
   type TrustedActor,
 } from "../../platform-identity/src/index.js";
+import {
+  projectBookingSelfServicePolicy,
+  type BookingSelfServicePolicy,
+} from "./policy-capability-projection.js";
+import { readBookingPolicySnapshot } from "./policy-snapshot.js";
 
 interface BookingRow extends QueryResultRow {
   booking_id: string;
@@ -70,4 +75,40 @@ export async function listOwnStagingBookings(
     })),
     hasMore: result.rows.length > 200,
   };
+}
+
+/** Read only the stored terms of one bearer-bound Customer's Booking.
+ * Caller owns the transaction, as for listOwnStagingBookings.
+ * Null means no own Booking; legacy means an own Booking without a snapshot.
+ */
+export async function readOwnStagingBookingPolicy(
+  client: PoolClient,
+  actor: TrustedActor,
+  bookingId: string,
+): Promise<BookingSelfServicePolicy | null> {
+  const context = await readStagingCustomerContext(client, actor);
+  await requireTenantPermission(
+    client,
+    actor,
+    {
+      kind: "customer-self",
+      tenantId: actor.tenantId,
+      clientIdentityId: actor.identityId,
+    },
+    "staging.customer.bookings.read",
+  );
+  const result = await client.query<{ booking_id: string }>(
+    `SELECT id::text AS booking_id FROM cookie_booking.bookings
+      WHERE tenant_id=$1::uuid AND customer_id=$2::uuid AND id=$3::uuid`,
+    [context.tenantId, context.customerId, bookingId],
+  );
+  const own = result.rows[0];
+  const policy = own
+    ? await readBookingPolicySnapshot(client, context.tenantId, own.booking_id)
+    : null;
+  const current = await readStagingCustomerContext(client, actor);
+  if (current.customerId !== context.customerId) {
+    throw new AuthorizationDeniedError();
+  }
+  return policy === null ? null : projectBookingSelfServicePolicy(policy);
 }

@@ -8,7 +8,10 @@ export {
 } from "./create.js";
 
 /** Read-only controlled staging customer booking history. */
-export { listOwnStagingBookings } from "./staging-customer-history.js";
+export {
+  listOwnStagingBookings,
+  readOwnStagingBookingPolicy,
+} from "./staging-customer-history.js";
 export {
   cancelStagingCustomerBooking,
   cancelStagingOwnerBooking,

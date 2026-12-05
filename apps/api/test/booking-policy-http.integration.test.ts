@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { Pool } from "pg";
 
 import { createTenantDraftService } from "../../../packages/domain-catalog/src/index.js";
-import { provisionOwnerWorkspace } from "../../../packages/platform-identity/src/index.js";
+import {
+  createPostgresVerifiedTelegramLinkResolver,
+  createTelegramMiniAppProofVerifier,
+  PostgresOpaqueTelegramSessions,
+  provisionOwnerWorkspace,
+  telegramUserFingerprint,
+} from "../../../packages/platform-identity/src/index.js";
+import { linkVerifiedTelegramOwner } from "../../../packages/platform-identity/src/link-telegram-owner.js";
 import { runMigrations } from "../../../packages/platform-db/src/migrations.js";
 import { createApp } from "../src/app.js";
-import { registerOwnerBookingPolicyRoutes } from "../src/booking-policy-http.js";
 import { withTenantPermission } from "../src/protected-tenant-transaction.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -22,8 +28,28 @@ test(
     assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(database.hostname));
     assert.equal(database.pathname, "/cookie_ci");
     const pool = new Pool({ connectionString: databaseUrl });
-    const app = createApp(pool);
-    const disabled = createApp(pool);
+    const bot = "123456789:synthetic_policy_not_real_bot";
+    const secret = randomBytes(32);
+    const verifier = createTelegramMiniAppProofVerifier({
+      botToken: bot,
+      maxAgeSeconds: 300,
+    });
+    const sessions = new PostgresOpaqueTelegramSessions({
+      pool,
+      fingerprintSecret: secret,
+      telegramProofVerifier: verifier,
+      resolveVerifiedTelegramLink: createPostgresVerifiedTelegramLinkResolver({
+        userHashSecret: secret,
+      }),
+      issuer: "cookie-telegram",
+      audience: "cookie-web",
+      ttlSeconds: 900,
+    });
+    const app = createApp(pool, {
+      telegramAuthRoutes: { sessions },
+      ownerBookingPolicyRoutes: { pool, verifier: sessions },
+    });
+    const disabled = createApp(pool, { telegramAuthRoutes: { sessions } });
     try {
       await runMigrations(pool, resolve(process.cwd(), "db/migrations"));
       const identity = async () => {
@@ -62,26 +88,72 @@ test(
         "INSERT INTO cookie_identity.role_assignments(tenant_id,id,identity_id,role_id) VALUES($1,$2,$3,$4)",
         [a.tenantId, randomUUID(), adminId, roleId],
       );
-      const sessions = new Map([
-        ["owner-a", a],
-        ["owner-b", b],
-        ["admin-a", { tenantId: a.tenantId, identityId: adminId }],
-      ]);
-      registerOwnerBookingPolicyRoutes(app, {
-        pool,
-        verifier: {
-          async verifyBearerToken(token) {
-            const session = sessions.get(token);
-            return session
-              ? { ...session, expiresAtUnixSeconds: Date.now() / 1000 + 120 }
-              : null;
-          },
-        },
-      });
+      let userId = randomInt(1_000_000_000, 2_000_000_000);
+      const login = async (subject: typeof a, isOwner = true) => {
+        const telegramId = ++userId;
+        const fields = new URLSearchParams({
+          auth_date: String(Math.floor(Date.now() / 1000)),
+          query_id: randomUUID(),
+          user: JSON.stringify({ id: telegramId, first_name: "Synthetic" }),
+        });
+        fields.sort();
+        const check = [...fields]
+          .map(([key, value]) => key + "=" + value)
+          .join("\n");
+        const signingKey = createHmac("sha256", "WebAppData")
+          .update(bot)
+          .digest();
+        fields.set(
+          "hash",
+          createHmac("sha256", signingKey).update(check).digest("hex"),
+        );
+        const initData = fields.toString();
+        if (isOwner) {
+          await linkVerifiedTelegramOwner(pool, verifier, secret, {
+            tenantId: subject.tenantId,
+            ownerIdentityId: subject.identityId,
+            rawInitData: initData,
+            consentConfirmed: true,
+          });
+        } else {
+          // Pre-linked synthetic admin fixture, as in owner-booking-detail.
+          await pool.query(
+            `INSERT INTO cookie_identity.telegram_identity_links
+               (tenant_id,id,identity_id,telegram_user_hmac_sha256,
+                proof_verified_at,consent_confirmed_at)
+             VALUES($1,$2,$3,$4,now(),now())`,
+            [
+              subject.tenantId,
+              randomUUID(),
+              subject.identityId,
+              telegramUserFingerprint(secret, String(telegramId)),
+            ],
+          );
+        }
+        const exchange = await app.inject({
+          method: "POST",
+          url: "/v1/auth/telegram/exchange",
+          payload: { initData },
+        });
+        assert.equal(exchange.statusCode, 201, exchange.body);
+        const token: string = exchange.json().accessToken;
+        assert.match(token, /^cs_[A-Za-z0-9_-]{43}$/);
+        const checked = await sessions.verifyBearerToken(token);
+        assert.equal(checked?.tenantId, subject.tenantId);
+        assert.equal(checked?.identityId, subject.identityId);
+        assert.ok(checked?.opaqueSessionAuthority);
+        return "Bearer " + token;
+      };
+      const ownerA = await login(a);
+      const ownerB = await login(b);
+      const adminA = await login(
+        { tenantId: a.tenantId, identityId: adminId },
+        false,
+      );
       const path = (tenantId: string) =>
         `/v1/organizations/${tenantId}/booking-policy`;
       const url = path(a.tenantId);
-      const headers = { authorization: "Bearer owner-a" };
+      const headers = { authorization: ownerA };
       const input = {
         expectedRevision: 0,
         config: {
@@ -105,17 +177,17 @@ test(
         return response.json();
       };
       assert.equal(
-        (await disabled.inject({ method: "GET", url })).statusCode,
+        (await disabled.inject({ method: "GET", url, headers })).statusCode,
         404,
       );
       assert.equal(
-        (await disabled.inject({ method: "PUT", url, payload: input }))
+        (await disabled.inject({ method: "PUT", url, headers, payload: input }))
           .statusCode,
         404,
       );
       await expect("GET", 401, { headers: {} });
       await expect("PUT", 401, { headers: {}, payload: input });
-      for (const authorization of ["Bearer owner-b", "Bearer admin-a"]) {
+      for (const authorization of [ownerB, adminA]) {
         await expect("GET", 403, { headers: { authorization } });
         await expect("PUT", 403, {
           headers: { authorization },
@@ -162,7 +234,7 @@ test(
       assert.deepEqual(
         await expect("GET", 200, {
           url: path(b.tenantId),
-          headers: { authorization: "Bearer owner-b" },
+          headers: { authorization: ownerB },
         }),
         { kind: "unconfigured" },
       );
@@ -195,7 +267,8 @@ test(
       const overrideUrl = servicePath(serviceId);
       const overrideInput = { ...input, expectedTenantRevision: 2 };
       assert.equal(
-        (await disabled.inject({ method: "GET", url: overrideUrl })).statusCode,
+        (await disabled.inject({ method: "GET", url: overrideUrl, headers }))
+          .statusCode,
         404,
       );
       assert.equal(
@@ -203,6 +276,7 @@ test(
           await disabled.inject({
             method: "PUT",
             url: overrideUrl,
+            headers,
             payload: overrideInput,
           })
         ).statusCode,
@@ -211,7 +285,7 @@ test(
       for (const method of ["GET", "PUT"] as const) {
         const body = method === "PUT" ? { payload: overrideInput } : {};
         await expect(method, 401, { url: overrideUrl, headers: {}, ...body });
-        for (const authorization of ["Bearer owner-b", "Bearer admin-a"]) {
+        for (const authorization of [ownerB, adminA]) {
           await expect(method, 403, {
             url: overrideUrl,
             headers: { authorization },
@@ -295,6 +369,24 @@ test(
         [a.tenantId],
       );
       assert.equal(audit.rows[0]?.count, 2);
+      const revokedHeaders = { authorization: ownerB };
+      const logout = await app.inject({
+        method: "POST",
+        url: "/v1/auth/logout",
+        headers: revokedHeaders,
+      });
+      assert.equal(logout.statusCode, 204);
+      for (const revokedUrl of [
+        path(b.tenantId),
+        `/v1/organizations/${b.tenantId}/services/${foreignId}/booking-policy`,
+      ]) {
+        await expect("GET", 401, { url: revokedUrl, headers: revokedHeaders });
+        await expect("PUT", 401, {
+          url: revokedUrl,
+          headers: revokedHeaders,
+          payload: overrideInput,
+        });
+      }
     } finally {
       await app.close();
       await disabled.close();
