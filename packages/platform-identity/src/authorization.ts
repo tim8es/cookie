@@ -97,6 +97,7 @@ export interface AuthorizationRequest {
 /** Non-delegable actions remain protected even if a caller omits ownerProtected. */
 const SYSTEM_OWNER_ONLY_PERMISSIONS = new Set([
   "organization.transfer-owner",
+  "organization.booking-policy.manage",
   "schedule.shift.plan.read",
   "schedule.shift.plan.create",
   "staging.entitlement.read",
