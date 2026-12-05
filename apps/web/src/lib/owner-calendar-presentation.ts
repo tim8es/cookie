@@ -1,4 +1,5 @@
-import type { DayOption } from "./components/rhythm/contracts.js";
+import type { OwnerCalendar } from "./owner-calendar-api";
+import type { DayOption, MetricItem } from "./components/rhythm/contracts.js";
 
 const DAY = 86_400_000;
 const MIN = "2000-01-01";
@@ -52,4 +53,52 @@ export function calendarWeekHeading(id: string): string {
   return Number.isFinite(date.getTime())
     ? weekday.format(date) + " · " + heading.format(date)
     : id;
+}
+
+/** The authorized day/week feed includes overlapping visits, not availability. */
+export function calendarPeriodMetrics(data: OwnerCalendar): MetricItem[] {
+  const active = data.entries.filter((entry) => entry.status === "Confirmed");
+  const from = Date.parse(data.rangeStartAt ?? "");
+  const to = Date.parse(data.rangeEndAt ?? "");
+  // Older servers omit range bounds: do not infer a 24-hour local day (DST).
+  const minutes =
+    active.length === 0
+      ? 0
+      : Number.isFinite(from) && Number.isFinite(to) && to > from
+        ? active.reduce(
+            (sum, entry) =>
+              sum +
+              Math.max(
+                0,
+                Math.min(to, Date.parse(entry.endAt)) -
+                  Math.max(from, Date.parse(entry.startAt)),
+              ),
+            0,
+          ) / 60_000
+        : null;
+  const staff = active.every((entry) => entry.staffId !== undefined)
+    ? new Set(active.map((entry) => entry.staffId)).size
+    : null;
+  const duration =
+    minutes === null
+      ? "—"
+      : Math.floor(minutes / 60) +
+        " ч " +
+        new Intl.NumberFormat("ru-RU", {
+          maximumFractionDigits: 2,
+        }).format(minutes % 60) +
+        " мин";
+  return [
+    {
+      id: "visits",
+      label: "Подтверждённые записи",
+      value: String(active.length),
+    },
+    { id: "duration", label: "Забронировано", value: duration },
+    {
+      id: "staff",
+      label: "Мастера с записями",
+      value: staff === null ? "—" : String(staff),
+    },
+  ];
 }

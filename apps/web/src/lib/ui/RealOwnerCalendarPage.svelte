@@ -4,7 +4,8 @@
   import DateStrip from "../components/rhythm/DateStrip.svelte";
   import Segment from "../components/rhythm/Segment.svelte";
   import ScrollArea from "../components/rhythm/ScrollArea.svelte";
-  import { calendarDateOptions, calendarWeekHeading } from "../owner-calendar-presentation";
+  import MetricStrip from "../components/rhythm/MetricStrip.svelte";
+  import { calendarDateOptions, calendarWeekHeading, calendarPeriodMetrics } from "../owner-calendar-presentation";
   import { onMount, tick } from "svelte";
   import { buildWeekDayView, type WeekDaySelection } from "../owner-calendar-week-selection";
   import { groupCalendar } from "../owner-calendar-groups";
@@ -349,7 +350,13 @@
   {:else if monthData}
     <OwnerCalendarMonthView data={monthData} selectedDate={date} onDay={openMonthDay} />
   {:else if data}
-    <p>Часовой пояс: {data.timeZone}. Записей: {data.entries.length}.</p>
+    {#if !monthMode && !loading && !expired && data.days === days && data.locationId === branchId && data.localDate === date}
+      <MetricStrip label={days === 7 ? "Показатели недели филиала" : "Показатели дня филиала"}
+        storageKey={"kuki:owner:calendar:metrics:" + session.tenantId}
+        items={calendarPeriodMetrics(data)} />
+      <p class="owner-form-note">Только подтверждённые записи за выбранный период; длительность услуг в его границах, без буфера. Мастера с записями — не все доступные мастера.</p>
+    {/if}
+    <p>Часовой пояс: {data.timeZone}. Записей: {data.entries.length} (все статусы).</p>
     <div class="calendar-content-split" class:day-with-rail={data.days === days && !monthMode && data.locationId === branchId && data.localDate === date && !loading && !expired}>
       <div class="calendar-content-main">
       {#if data.days === 1 && data.rangeStartAt && data.rangeEndAt && (data.entries.length || publishedShifts.length)}
