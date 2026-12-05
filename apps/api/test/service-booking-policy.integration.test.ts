@@ -16,6 +16,7 @@ import {
   type TrustedActor,
 } from "../../../packages/platform-identity/src/index.js";
 import { runMigrations } from "../../../packages/platform-db/src/migrations.js";
+import { resolveBookingPolicySnapshot } from "../../../packages/domain-tenancy/src/service-booking-policy.js";
 import { withTenantPermission } from "../src/protected-tenant-transaction.js";
 import {
   readOwnerBookingPolicy,
@@ -97,6 +98,17 @@ test(
       const s1 = await service(a);
       const s2 = await service(a);
       const foreign = await service(b);
+      const effective = (actor: TrustedActor, serviceId: string) =>
+        withTenantPermission(pool, actor, permission, (client) =>
+          resolveBookingPolicySnapshot(client, {
+            tenantId: actor.tenantId,
+            serviceId,
+          }),
+        );
+      assert.deepEqual(await effective(a, s1), {
+        cancelCutoffMinutes: null,
+        rescheduleCutoffMinutes: null,
+      });
       const audit = async (actor: TrustedActor, id: string) =>
         (
           await pool.query(
@@ -178,7 +190,33 @@ test(
         save(s1, input(1, 1, null, null)),
         BookingPolicyRevisionConflict,
       );
+      // Stored overrides inherit each operation from the current base,
+      // even when their recorded base revision is older.
+      assert.deepEqual(await effective(a, s1), {
+        cancelCutoffMinutes: 0,
+        rescheduleCutoffMinutes: 120,
+      });
+      assert.deepEqual(await effective(a, s2), {
+        cancelCutoffMinutes: 90,
+        rescheduleCutoffMinutes: 45,
+      });
+      const plain = await service(a);
+      assert.deepEqual(await effective(a, plain), {
+        cancelCutoffMinutes: 90,
+        rescheduleCutoffMinutes: 120,
+      });
+      assert.deepEqual(await effective(b, foreign), {
+        cancelCutoffMinutes: 20,
+        rescheduleCutoffMinutes: 30,
+      });
+      for (const id of [foreign, randomUUID()]) {
+        await assert.rejects(effective(a, id), BookingPolicyServiceNotFound);
+      }
       const cleared = await save(s1, input(2, 1, null, null));
+      assert.deepEqual(await effective(a, s1), {
+        cancelCutoffMinutes: 90,
+        rescheduleCutoffMinutes: 120,
+      });
       assert.deepEqual(cleared, {
         ...first,
         revision: 2,

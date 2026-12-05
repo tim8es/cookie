@@ -110,6 +110,40 @@ async function requireService(
   if (found.rowCount !== 1) throw new BookingPolicyServiceNotFound();
 }
 
+/**
+ * Resolve current terms after the caller's authorization, using its transaction.
+ * One statement observes one MVCC snapshot; null inherits independently.
+ * This is not a read of an existing Booking snapshot or an authorization check.
+ */
+export async function resolveBookingPolicySnapshot(
+  client: PoolClient,
+  scope: { readonly tenantId: string; readonly serviceId: string },
+): Promise<{
+  readonly cancelCutoffMinutes: number | null;
+  readonly rescheduleCutoffMinutes: number | null;
+}> {
+  const result = await client.query<{
+    cancelCutoffMinutes: number | null;
+    rescheduleCutoffMinutes: number | null;
+  }>(
+    `SELECT
+       COALESCE(o.customer_cancel_cutoff_minutes,
+                p.customer_cancel_cutoff_minutes) AS "cancelCutoffMinutes",
+       COALESCE(o.customer_reschedule_cutoff_minutes,
+                p.customer_reschedule_cutoff_minutes) AS "rescheduleCutoffMinutes"
+     FROM cookie_catalog.services AS s
+     LEFT JOIN cookie_tenancy.booking_policies AS p
+       ON p.tenant_id=s.tenant_id
+     LEFT JOIN cookie_tenancy.service_booking_policy_overrides AS o
+       ON o.tenant_id=s.tenant_id AND o.service_id=s.id
+     WHERE s.tenant_id=$1::uuid AND s.id=$2::uuid`,
+    [scope.tenantId, scope.serviceId],
+  );
+  const row = result.rows[0];
+  if (!row) throw new BookingPolicyServiceNotFound();
+  return row;
+}
+
 /** Caller holds current owner authorization and transaction. Raw read only. */
 export async function readServiceBookingOverride(
   client: PoolClient,
