@@ -4,10 +4,12 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { Pool } from "pg";
 
+import { createTenantDraftService } from "../../../packages/domain-catalog/src/index.js";
 import { provisionOwnerWorkspace } from "../../../packages/platform-identity/src/index.js";
 import { runMigrations } from "../../../packages/platform-db/src/migrations.js";
 import { createApp } from "../src/app.js";
 import { registerOwnerBookingPolicyRoutes } from "../src/booking-policy-http.js";
+import { withTenantPermission } from "../src/protected-tenant-transaction.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -164,6 +166,112 @@ test(
         }),
         { kind: "unconfigured" },
       );
+      const createService = async (owner: typeof a) => {
+        const actor = { ...owner, correlationId: randomUUID() };
+        const result = await withTenantPermission(
+          pool,
+          actor,
+          "catalog.service.create",
+          (client) =>
+            createTenantDraftService(
+              client,
+              actor.tenantId,
+              actor.identityId,
+              randomUUID(),
+              {
+                displayName: "Synthetic policy service",
+                durationMinutes: 60,
+                basePriceKopecks: 10000,
+                postServiceBufferMinutes: 0,
+              },
+            ),
+        );
+        return result.service.id;
+      };
+      const serviceId = await createService(a);
+      const foreignId = await createService(b);
+      const servicePath = (id: string) =>
+        `/v1/organizations/${a.tenantId}/services/${id}/booking-policy`;
+      const overrideUrl = servicePath(serviceId);
+      const overrideInput = { ...input, expectedTenantRevision: 2 };
+      assert.equal(
+        (await disabled.inject({ method: "GET", url: overrideUrl })).statusCode,
+        404,
+      );
+      assert.equal(
+        (
+          await disabled.inject({
+            method: "PUT",
+            url: overrideUrl,
+            payload: overrideInput,
+          })
+        ).statusCode,
+        404,
+      );
+      for (const method of ["GET", "PUT"] as const) {
+        const body = method === "PUT" ? { payload: overrideInput } : {};
+        await expect(method, 401, { url: overrideUrl, headers: {}, ...body });
+        for (const authorization of ["Bearer owner-b", "Bearer admin-a"]) {
+          await expect(method, 403, {
+            url: overrideUrl,
+            headers: { authorization },
+            ...body,
+          });
+        }
+        for (const id of [foreignId, randomUUID()]) {
+          assert.deepEqual(
+            await expect(method, 404, { url: servicePath(id), ...body }),
+            { error: "not-found" },
+          );
+        }
+      }
+      assert.deepEqual(await expect("GET", 200, { url: overrideUrl }), {
+        kind: "unconfigured",
+      });
+      for (const payload of [
+        input,
+        { ...overrideInput, expectedTenantRevision: 0 },
+        { ...overrideInput, expectedRevision: -1 },
+        { ...overrideInput, serviceId: foreignId },
+        { ...overrideInput, config: {} },
+      ]) {
+        await expect("PUT", 400, { url: overrideUrl, payload });
+      }
+      const staleBase = { ...overrideInput, expectedTenantRevision: 1 };
+      await expect("PUT", 409, { url: overrideUrl, payload: staleBase });
+      const override = {
+        tenantId: a.tenantId,
+        serviceId,
+        revision: 1,
+        tenantPolicyRevision: 2,
+        ...input.config,
+      };
+      assert.deepEqual(
+        await expect("PUT", 200, { url: overrideUrl, payload: overrideInput }),
+        override,
+      );
+      await expect("PUT", 409, { url: overrideUrl, payload: overrideInput });
+      const revisedOverride = {
+        ...overrideInput,
+        expectedRevision: 1,
+        config: updated.config,
+      };
+      const savedOverride = { ...override, revision: 2, ...updated.config };
+      assert.deepEqual(
+        await expect("PUT", 200, {
+          url: overrideUrl,
+          payload: revisedOverride,
+        }),
+        savedOverride,
+      );
+      assert.deepEqual(await expect("GET", 200, { url: overrideUrl }), {
+        kind: "stored",
+        override: savedOverride,
+      });
+      assert.deepEqual(await expect("GET", 200), {
+        kind: "stored",
+        policy: latest,
+      });
       await pool.query(
         "UPDATE cookie_identity.roles SET permissions=array_remove(permissions,'organization.booking-policy.manage') WHERE tenant_id=$1 AND base_type='owner'",
         [a.tenantId],
@@ -172,6 +280,16 @@ test(
       await expect("PUT", 403, {
         payload: { ...updated, expectedRevision: 2 },
       });
+      await expect("GET", 403, { url: overrideUrl });
+      await expect("PUT", 403, {
+        url: overrideUrl,
+        payload: { ...revisedOverride, expectedRevision: 2 },
+      });
+      const overrideAudit = await pool.query(
+        "SELECT count(*)::int AS count FROM cookie_tenancy.service_booking_policy_override_audit WHERE tenant_id=$1 AND service_id=$2",
+        [a.tenantId, serviceId],
+      );
+      assert.equal(overrideAudit.rows[0]?.count, 2);
       const audit = await pool.query(
         "SELECT count(*)::int AS count FROM cookie_tenancy.booking_policy_audit WHERE tenant_id=$1",
         [a.tenantId],
