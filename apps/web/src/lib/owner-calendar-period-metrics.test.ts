@@ -72,12 +72,15 @@ test("calendar metrics count confirmed visits, clip duration and use stable staf
     ["4", "3 ч 15 мин", "2"],
   );
   assert.deepEqual(values({ ...day, entries: [] }), ["0", "0 ч 0 мин", "0"]);
-  const { staffId: _staffId, ...legacy } = day.entries[0]!;
+  const legacy = { ...day.entries[0]! };
+  delete legacy.staffId;
   assert.deepEqual(
     values({ ...day, entries: [legacy, ...day.entries.slice(1)] }),
     ["3", "2 ч 0 мин", "—"],
   );
-  const { rangeStartAt: _from, rangeEndAt: _to, ...legacyFeed } = day;
+  const legacyFeed = { ...day };
+  delete legacyFeed.rangeStartAt;
+  delete legacyFeed.rangeEndAt;
   assert.deepEqual(values(legacyFeed), ["3", "—", "2"]);
   assert.equal(calendarPeriodMetrics(day)[2]?.label, "Мастера с записями");
 });
