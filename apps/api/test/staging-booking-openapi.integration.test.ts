@@ -6,6 +6,11 @@ import test from "node:test";
 import { Pool } from "pg";
 
 import { createApp } from "../src/app.js";
+import { saveOwnerBookingPolicy } from "../src/booking-policy-config.js";
+import { verifyTenantActor } from "../src/session-context.js";
+import { createStagingCustomerBookingWithPolicySnapshot } from "../../../packages/domain-booking/src/create.js";
+import { readBookingPolicySnapshot } from "../../../packages/domain-booking/src/policy-snapshot.js";
+import { resolveBookingPolicySnapshot } from "../../../packages/domain-tenancy/src/service-booking-policy.js";
 import { provisionStagingCustomer } from "../../../packages/domain-customers/src/staging-customer.js";
 import { issueStagingGrant } from "../../../packages/domain-entitlement/src/staging.js";
 import { runMigrations } from "../../../packages/platform-db/src/migrations.js";
@@ -335,6 +340,67 @@ test(
           status: "CancelledByClient",
         },
       ]);
+
+      const actor = (
+        await verifyTenantActor("Bearer " + token, tenant, sessions)
+      ).actor;
+      assert.ok(actor?.opaqueSessionAuthority);
+      const readSnapshot = async (id: string) => {
+        const client = await pool.connect();
+        try {
+          return await readBookingPolicySnapshot(client, tenant, id);
+        } finally {
+          client.release();
+        }
+      };
+      assert.deepEqual(await readSnapshot(bookingId), { kind: "legacy" });
+      const verifiedOwner = (
+        await verifyTenantActor("Bearer " + ownerToken, tenant, sessions)
+      ).actor;
+      assert.ok(verifiedOwner?.opaqueSessionAuthority);
+      await saveOwnerBookingPolicy(pool, verifiedOwner, {
+        expectedRevision: 0,
+        config: {
+          customerCancelCutoffMinutes: 0,
+          customerRescheduleCutoffMinutes: 90,
+        },
+      });
+      const optInCommand = {
+        ...selection,
+        actor,
+        startAt: date + "T13:00:00Z",
+        idempotencyKey: randomUUID(),
+      };
+      const optedIn = await createStagingCustomerBookingWithPolicySnapshot(
+        pool,
+        optInCommand,
+        resolveBookingPolicySnapshot,
+      );
+      assert.deepEqual(await readSnapshot(optedIn.bookingId), {
+        kind: "snapshot",
+        snapshot: { cancelCutoffMinutes: 0, rescheduleCutoffMinutes: 90 },
+      });
+      await saveOwnerBookingPolicy(pool, verifiedOwner, {
+        expectedRevision: 1,
+        config: {
+          customerCancelCutoffMinutes: 0,
+          customerRescheduleCutoffMinutes: 120,
+        },
+      });
+      assert.deepEqual(
+        await createStagingCustomerBookingWithPolicySnapshot(
+          pool,
+          optInCommand,
+          async () => {
+            throw new Error("Resolver must not run on a receipt replay");
+          },
+        ),
+        optedIn,
+      );
+      assert.deepEqual(await readSnapshot(optedIn.bookingId), {
+        kind: "snapshot",
+        snapshot: { cancelCutoffMinutes: 0, rescheduleCutoffMinutes: 90 },
+      });
     } finally {
       try {
         await app.close();

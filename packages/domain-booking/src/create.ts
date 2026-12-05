@@ -283,6 +283,21 @@ export async function createStagingCustomerBooking(
   });
 }
 
+/** Controlled server-side opt-in. The existing staging and public-link
+ * entry point keeps its behavior until the per-booking client flow is ready. */
+export async function createStagingCustomerBookingWithPolicySnapshot(
+  pool: Pool,
+  input: StagingCustomerCreateBooking,
+  resolvePolicySnapshot: ResolveBookingPolicySnapshot,
+): Promise<ConfirmedBookingReceipt> {
+  if (typeof resolvePolicySnapshot !== "function") return invalid();
+  return createBooking(pool, input, {
+    kind: "staging",
+    assertPublicationScope: undefined,
+    resolvePolicySnapshot,
+  });
+}
+
 async function createBooking(
   pool: Pool,
   request: InternalCreateBooking | StagingCustomerCreateBooking,
@@ -294,6 +309,7 @@ async function createBooking(
       }
     | {
         kind: "staging";
+        resolvePolicySnapshot?: ResolveBookingPolicySnapshot;
         assertPublicationScope:
           | ((client: PoolClient) => Promise<void>)
           | undefined;
@@ -472,7 +488,7 @@ async function createBooking(
           result.priceKopecks,
         ],
       );
-      if (mode.kind === "internal" && mode.resolvePolicySnapshot) {
+      if (mode.resolvePolicySnapshot) {
         const snapshot = await mode.resolvePolicySnapshot(client, {
           tenantId,
           serviceId: input.serviceId,
