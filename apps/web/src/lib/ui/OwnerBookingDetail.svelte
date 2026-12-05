@@ -4,8 +4,13 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { Button } from "../components/ui/button/index.js";
+  import VisitRow from "../components/rhythm/VisitRow.svelte";
+  import type { VisitDisplay } from "../components/rhythm/contracts.js";
+  import Avatar from "../components/rhythm/Avatar.svelte";
+  import OwnerReschedulePresentation from "./OwnerReschedulePresentation.svelte";
+  import OwnerVisitPresentationShell from "./OwnerVisitPresentationShell.svelte";
   import type { VerifiedOwnerSession } from "../owner-auth";
   import { BookingDetailReadError, readOwnerBookingDetail, type OwnerBookingDetail, type CalendarStatus } from "../owner-calendar-api";
   import { cancelOwnerCalendarBooking, readStagingOwnerCancellationCutoff, OwnerCancellationError } from "../staging-owner-calendar-cancellation-api";
@@ -16,11 +21,15 @@
   export let locationId: string;
   export let bookingId: string;
   export let disabled = false;
-  export let onChanged: () => void = () => {};
+  export let onChanged: (notice?: string) => void = () => {};
   export let tryLock: () => boolean = () => true;
   export let releaseLock: () => void = () => {};
   export let mutationBlocked = false;
+  export let calendarVisit: VisitDisplay | undefined = undefined;
 
+  export let getCalendarFocus: () => HTMLElement | null = () => null;
+  let detailRoot: HTMLDivElement;
+  let presentationMounted = false;
   let open = false;
   let request: AbortController | null = null;
   let detail: OwnerBookingDetail | null = null;
@@ -33,6 +42,7 @@
   let moveCutoff: number | null = null;
   let moveOpen = false;
   let moveDate = "";
+  let moveMonth = "";
   let moveSlots: OwnerRescheduleSlots | null = null;
   let moveSlotId = "";
   let moveSlotsBusy = false;
@@ -74,12 +84,22 @@
     open = false;
   }
 
+  function requestClose(): void {
+    if (cancelBusy || cancelUncertain || moveBusy || moveUncertain) return;
+    close();
+  }
+
+  function getDetailTrigger(): HTMLElement | null {
+    return detailRoot?.querySelector<HTMLElement>("button[aria-expanded]") ?? null;
+  }
+
   $: if (disabled) close();
   onDestroy(() => { mounted = false; close(); releaseLock(); });
 
   async function load(): Promise<void> {
     if (disabled) return;
     close();
+    presentationMounted = true;
     open = true;
     const current = new AbortController();
     request = current;
@@ -116,10 +136,6 @@
     return field("year") + "-" + field("month") + "-" + field("day");
   }
 
-  $: slotClock = moveSlots ? new Intl.DateTimeFormat("ru-RU", {
-    timeZone: moveSlots.timeZone, hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset",
-  }) : null;
-
   function closeMove(): void {
     if (moveBusy || moveUncertain) return;
     moveGeneration++;
@@ -130,6 +146,31 @@
     moveSlotsBusy = false;
     moveSlotsError = "";
     moveMessage = "";
+  }
+
+  // Presentation only: the same component owns the original move state.
+  function focusMoveHeading(node: HTMLElement): void {
+    void tick().then(() => {
+      if (mounted && open && moveOpen && !disabled && node.isConnected) node.focus();
+    });
+  }
+
+  function returnToVisit(event: MouseEvent): void {
+    const card = (event.currentTarget as HTMLElement | null)?.closest(".owner-visit-card");
+    closeMove();
+    if (moveOpen) return;
+    void tick().then(() => {
+      if (!mounted || !open || moveOpen || disabled || !card?.isConnected) return;
+      const trigger = card.querySelector<HTMLButtonElement>("[data-owner-visit-move-trigger]");
+      if (trigger && !trigger.disabled) trigger.focus();
+      else card.querySelector<HTMLElement>(".owner-visit-heading")?.focus();
+    });
+  }
+
+  function changeMoveDate(date: string): void {
+    if (date === moveDate || moveBusy || movePending || moveUncertain || moveSlotsBusy || disabled) return;
+    moveDate = date;
+    void loadMoveSlots();
   }
 
   async function loadMoveSlots(): Promise<void> {
@@ -164,6 +205,7 @@
         Date.parse(detail.startAt) <= Date.now() + moveCutoff * 60000) return;
     moveOpen = true;
     moveDate = branchDate(detail.startAt, detail.timeZone);
+    moveMonth = moveDate.slice(0, 7);
     moveMessage = "";
     void loadMoveSlots();
   }
@@ -217,7 +259,7 @@
         moveUncertain = false;
         moveMessage = "Перенос не выполнен. Запись или свободный интервал изменились.";
         releaseLock();
-        onChanged();
+        onChanged(moveMessage);
       } else {
         moveUncertain = true;
         moveMessage = "Результат переноса неизвестен. Повторите исходный запрос с тем же ключом.";
@@ -267,7 +309,7 @@
         cancelUncertain = false;
         cancelMessage = "Отмена не выполнена. Статус записи или тестовый срок изменился.";
         releaseLock();
-        onChanged();
+        onChanged(cancelMessage);
       } else if (reason instanceof OwnerCancellationError && reason.reason === "denied") {
         cancelPending = null;
         cancelUncertain = false;
@@ -293,11 +335,20 @@
   }
 </script>
 
-<div class="owner-booking-detail" data-booking-id={bookingId}>
-  <Button type="button" variant="outline" aria-expanded={open} onclick={() => open ? close() : void load()} disabled={disabled || cancelBusy || cancelUncertain || moveBusy || moveUncertain}>
+<div bind:this={detailRoot} class="owner-booking-detail" data-booking-id={bookingId}>
+  {#if calendarVisit}
+    <VisitRow visit={calendarVisit} expanded={open} onOpen={() => open ? requestClose() : void load()}
+      disabled={disabled || cancelBusy || cancelUncertain || moveBusy || moveUncertain} />
+  {:else}
+  <Button type="button" variant="outline" aria-expanded={open} onclick={() => open ? requestClose() : void load()} disabled={disabled || cancelBusy || cancelUncertain || moveBusy || moveUncertain}>
     {open ? "Скрыть детали" : "Подробнее"}
   </Button>
-  {#if open}
+  {/if}
+  {#if presentationMounted}
+    <OwnerVisitPresentationShell {open} screen={moveOpen ? "reschedule" : "detail"}
+      title={moveOpen ? "Перенос записи" : "Карточка записи"} busy={cancelBusy || moveBusy}
+      unknown={cancelUncertain || moveUncertain} revoked={disabled}
+      onRequestClose={requestClose} getReturnFocus={getDetailTrigger} getFallbackFocus={getCalendarFocus}>
     {#if request}
       <p role="status">Загружаем детали записи…</p>
     {:else if error}
@@ -305,31 +356,79 @@
       <Button type="button" variant="outline" onclick={() => void load()} {disabled}>Повторить</Button>
     {:else if detail}
       <div class="owner-visit-card" aria-label="Детали записи">
-        <header class="owner-visit-heading">
-          <span class="status-pill">{statusNames[detail.status]}</span>
+        {#if !moveOpen}
+        <header class="owner-visit-heading" tabindex="-1">
+          <span class="status-pill" data-status={detail.status}>{statusNames[detail.status]}</span>
+          <div class="owner-visit-time">
+            <span>{new Intl.DateTimeFormat("ru-RU", { timeZone: detail.timeZone, day: "numeric", month: "long" }).format(new Date(detail.startAt))}</span>
+            <strong>
+              <time datetime={detail.startAt}>{new Intl.DateTimeFormat("ru-RU", { timeZone: detail.timeZone, timeStyle: "short" }).format(new Date(detail.startAt))}</time>
+              <span class="owner-visit-time-end"><span class="owner-visit-time-dash">–</span> <time datetime={detail.endAt}>{new Intl.DateTimeFormat("ru-RU", { timeZone: detail.timeZone, timeStyle: "short" }).format(new Date(detail.endAt))}</time></span>
+            </strong>
+            {#if branchDate(detail.startAt, detail.timeZone) !== branchDate(detail.endAt, detail.timeZone)}
+              <span class="owner-visit-overnight">Окончание: {format(detail.endAt, detail.timeZone)}</span>
+            {/if}
+          </div>
           <h4>{detail.serviceName}</h4>
-          <strong>{price.format(Number(detail.priceKopecks) / 100)}</strong>
+          <p class="owner-form-note">{detail.durationMinutes} мин · {detail.timeZone}</p>
         </header>
-        <dl>
-          <dt>Номер записи</dt><dd>{detail.id}</dd>
-          <dt>Статус</dt><dd>{statusNames[detail.status]}</dd>
-          <dt>Услуга</dt><dd>{detail.serviceName}</dd>
-          <dt>Мастер</dt><dd>{detail.staffName}</dd>
-          <dt>Начало</dt><dd>{format(detail.startAt, detail.timeZone)}</dd>
-          <dt>Окончание услуги</dt><dd>{format(detail.endAt, detail.timeZone)}</dd>
-          <dt>Длительность</dt><dd>{detail.durationMinutes} мин</dd>
-          <dt>Буфер после услуги</dt><dd>{detail.bufferMinutes} мин</dd>
-          <dt>Сохранённое окончание интервала с буфером</dt><dd>{format(detail.occupiedUntil, detail.timeZone)}</dd>
-          <dt>Стоимость записи</dt><dd>{price.format(Number(detail.priceKopecks) / 100)}</dd>
-          {#if detail.cancelledAt}<dt>Отменена</dt><dd>{format(detail.cancelledAt, detail.timeZone)}</dd>{/if}
+        <dl class="owner-visit-fields">
+          <div class="owner-visit-person">
+            <dt>Мастер</dt><dd><Avatar initials={detail.staffName.trim().split(/\s+/).slice(0, 2).map((word) => word[0]?.toUpperCase() ?? "").join("")} />{detail.staffName}</dd>
+          </div>
+          <div class="owner-visit-price">
+            <dt>Стоимость записи</dt><dd>{price.format(Number(detail.priceKopecks) / 100)}</dd>
+          </div>
+            <div class="owner-visit-fact"><dt>Номер записи</dt><dd>{detail.id}</dd></div>
+            <div class="owner-visit-fact"><dt>Статус</dt><dd>{statusNames[detail.status]}</dd></div>
+            <div class="owner-visit-fact"><dt>Услуга</dt><dd>{detail.serviceName}</dd></div>
+            <div class="owner-visit-fact"><dt>Начало</dt><dd>{format(detail.startAt, detail.timeZone)}</dd></div>
+            <div class="owner-visit-fact"><dt>Окончание услуги</dt><dd>{format(detail.endAt, detail.timeZone)}</dd></div>
+            <div class="owner-visit-fact"><dt>Длительность</dt><dd>{detail.durationMinutes} мин</dd></div>
+            <div class="owner-visit-fact"><dt>Буфер после услуги</dt><dd>{detail.bufferMinutes} мин</dd></div>
+            <div class="owner-visit-fact"><dt>Сохранённое окончание интервала с буфером</dt><dd>{format(detail.occupiedUntil, detail.timeZone)}</dd></div>
+            {#if detail.cancelledAt}<div class="owner-visit-fact"><dt>Отменена</dt><dd>{format(detail.cancelledAt, detail.timeZone)}</dd></div>{/if}
         </dl>
+        {/if}
         {#if cancelMessage}<p role={cancelUncertain ? "alert" : "status"}>{cancelMessage}</p>{/if}
         {#if moveMessage}<p role={moveUncertain ? "alert" : "status"}>{moveMessage}</p>{/if}
+        <div class="owner-visit-actions">
+        {#if moveOpen && detail.status === "Confirmed"}
+          <section class="owner-calendar-move owner-reschedule-screen" aria-label="Перенос записи владельцем">
+            <h3 tabindex="-1" use:focusMoveHeading>Выберите дату и время</h3>
+            <OwnerReschedulePresentation {detail}
+              state={{ month: moveMonth, date: moveDate, timeZone: detail.timeZone, originalStartAt: detail.startAt,
+                slots: moveSlots, slotId: moveSlotId, pendingStartAt: movePending?.newStartAt ?? null,
+                disabled, slotsBusy: moveSlotsBusy, busy: moveBusy, uncertain: moveUncertain, slotsError: moveSlotsError }}
+              onMonth={(month) => { moveMonth = month; }}
+              onDate={changeMoveDate}
+              onSlot={(slot) => { moveSlotId = slot; moveSlotsError = ""; }}
+              onReload={() => void loadMoveSlots()}>
+            {#if movePending}
+              <p>Подтвердить перенос на {format(movePending.newStartAt, detail.timeZone)}? Услуга, мастер, филиал и исходная стоимость сохранятся.</p>
+              <Button type="button" disabled={moveBusy || disabled || mutationBlocked} onclick={() => void confirmMove()}>
+                {moveUncertain ? "Повторить исходный перенос" : "Подтвердить перенос"}
+              </Button>
+              {#if !moveUncertain}
+                <Button type="button" variant="outline" disabled={moveBusy} onclick={returnToVisit}>Оставить время</Button>
+              {/if}
+            {:else}
+              <Button type="button" disabled={moveBusy || moveSlotsBusy || !moveSlotId}
+                onclick={prepareMove}>Проверить новое время</Button>
+              <Button type="button" variant="outline" disabled={moveBusy} onclick={returnToVisit}>Назад к записи</Button>
+            {/if}
+            </OwnerReschedulePresentation>
+          </section>
+        {:else if !cancelPending && detail.status === "Confirmed" && moveCutoff !== null &&
+          Date.parse(detail.startAt) > Date.now() + moveCutoff * 60000}
+          <Button type="button" variant="default" disabled={disabled || cancelBusy || mutationBlocked} data-owner-visit-move-trigger="" onclick={startMove}>Перенести время</Button>
+        {/if}
+          <div class="owner-visit-destructive">
         {#if cancelPending}
           {#if !cancelUncertain}
             <p>Отменить подтверждённую запись для клиента? Это освободит время. Операция требует подтверждения сервера.</p>
           {/if}
-          <Button type="button" disabled={cancelBusy || disabled || mutationBlocked} onclick={() => void confirmCancellation()}>
+          <Button type="button" variant="destructive" disabled={cancelBusy || disabled || mutationBlocked} onclick={() => void confirmCancellation()}>
             {cancelUncertain ? "Повторить исходную отмену" : "Подтвердить отмену"}
           </Button>
           {#if !cancelUncertain}
@@ -337,61 +436,10 @@
           {/if}
         {:else if !moveOpen && detail.status === "Confirmed" && cancelCutoff !== null &&
           Date.parse(detail.startAt) > Date.now() + cancelCutoff * 60000}
-          <Button type="button" variant="outline" disabled={disabled || mutationBlocked} onclick={startCancellation}>Отменить запись</Button>
+          <Button type="button" variant="destructive" disabled={disabled || mutationBlocked} onclick={startCancellation}>Отменить запись</Button>
         {/if}
-        {#if moveOpen && detail.status === "Confirmed"}
-          <div class="owner-calendar-move" aria-label="Перенос записи владельцем">
-            <label class="field">Дата филиала ({detail.timeZone})
-              <input type="date" value={moveDate} disabled={moveBusy || moveSlotsBusy || !!movePending}
-                onchange={(event) => {
-                  moveDate = event.currentTarget.value;
-                  moveGeneration++;
-                  moveSlots = null;
-                  moveSlotId = "";
-                  moveSlotsBusy = false;
-                  moveSlotsError = "";
-                }} />
-            </label>
-            <Button type="button" variant="outline" onclick={() => void loadMoveSlots()}
-              disabled={moveBusy || moveSlotsBusy || !!movePending || !moveDate}>
-              Показать свободное время
-            </Button>
-            {#if moveSlotsBusy}<p role="status">Проверяем интервалы филиала…</p>{/if}
-            {#if moveSlotsError}<p role="alert">{moveSlotsError}</p>{/if}
-            {#if moveSlots && !moveSlotsBusy}
-              {#if moveSlots.slots.length === 0}
-                <p>На выбранную дату нет свободного времени. Выберите другую дату.</p>
-              {:else}
-                <label class="field">Свободное время ({moveSlots.timeZone})
-                  <select value={moveSlotId} disabled={moveBusy || !!movePending}
-                    onchange={(event) => { moveSlotId = event.currentTarget.value; moveSlotsError = ""; }}>
-                    <option value="">Выберите время</option>
-                    {#each moveSlots.slots as slot (slot.startAt)}
-                      <option value={slot.startAt}>{slotClock?.format(new Date(slot.startAt))} — {slotClock?.format(new Date(slot.endAt))}</option>
-                    {/each}
-                  </select>
-                </label>
-              {/if}
-            {/if}
-            {#if movePending}
-              <p>Подтвердить перенос на {format(movePending.newStartAt, detail.timeZone)}? Услуга, мастер, филиал и исходная стоимость сохранятся.</p>
-              <Button type="button" disabled={moveBusy || disabled || mutationBlocked} onclick={() => void confirmMove()}>
-                {moveUncertain ? "Повторить исходный перенос" : "Подтвердить перенос"}
-              </Button>
-              {#if !moveUncertain}
-                <Button type="button" variant="outline" disabled={moveBusy} onclick={closeMove}>Оставить время</Button>
-              {/if}
-            {:else}
-              <Button type="button" disabled={moveBusy || moveSlotsBusy || !moveSlotId}
-                onclick={prepareMove}>Проверить новое время</Button>
-              <Button type="button" variant="outline" disabled={moveBusy} onclick={closeMove}>Назад</Button>
-            {/if}
-            <p class="owner-form-note">Слоты предварительные: сервер заново проверяет свободное время при подтверждении.</p>
           </div>
-        {:else if !cancelPending && detail.status === "Confirmed" && moveCutoff !== null &&
-          Date.parse(detail.startAt) > Date.now() + moveCutoff * 60000}
-          <Button type="button" variant="outline" disabled={disabled || cancelBusy || mutationBlocked} onclick={startMove}>Перенести время</Button>
-        {/if}
+        </div>
         <p class="owner-form-note">{cancelCutoff === null
           ? "Отмена из календаря недоступна в этом контуре."
           : "Тестовый срок отмены: более " + cancelCutoff + " мин. до начала."}
@@ -401,12 +449,14 @@
           Сервер проверяет ограничения при выполнении. Правила салона #285 пока не подключены.</p>
       </div>
     {/if}
+    </OwnerVisitPresentationShell>
   {/if}
 </div>
 
 <style>
+  .owner-reschedule-screen { display: grid; gap: 12px; min-width: 0; }
+  .owner-reschedule-screen h3 { margin: 0; font-size: 20px; line-height: 1.3; }
+  .owner-reschedule-screen h3:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
   .owner-booking-detail { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
-  dl { display: grid; gap: 4px; margin: 12px 0; }
-  dt { font-weight: 600; }
-  dd { margin: 0 0 8px; }
+
 </style>
