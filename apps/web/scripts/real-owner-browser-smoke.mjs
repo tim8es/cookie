@@ -1563,6 +1563,12 @@ async function main() {
     await requireDom(cdp,"owner for calendar","document.querySelector('.real-owner-nav')");
     // The production write API remains absent. Seed exactly one synthetic
     // persisted Booking in this isolated CI database to test read-only Calendar.
+    let calendarShiftGets = 0;
+    cdp.onEvent("Network.requestWillBeSent", ({request}) => {
+      const url = new URL(request.url);
+      if (url.origin === new URL(origin).origin && request.method === "GET" &&
+          url.pathname === "/v1/organizations/"+owner.tenantId+"/staging-shift-publication") calendarShiftGets++;
+    });
     await button(cdp,"Календарь");
     await requireDom(cdp,"empty real owner calendar","document.querySelector('.empty-mini')?.innerText.includes('За выбранный период записей нет')");
     const customerId = randomUUID();
@@ -1645,26 +1651,68 @@ async function main() {
     await requireDom(cdp,"closing availability discards prior results","!document.querySelector('.owner-calendar-availability')");
     await button(cdp,"Проверить доступные интервалы");
     await requireDom(cdp,"reopen starts without stale slots","document.querySelector('.owner-calendar-availability select')?.options.length===2 && !document.querySelector('.owner-calendar-availability [data-slot-start]')");
-    const calendarShiftReads = responses.filter(r=>r.path.endsWith("/staging-shift-publication")).length;
-    assert.equal(await evaluate(cdp,"!!document.querySelector('.owner-calendar-shifts')"),false,"Shift panel must start closed");
-    await button(cdp,"Показать рабочие смены");
-    await requireDom(cdp,"calendar shows existing published shift for selected branch and day",
-      "document.querySelectorAll('.owner-calendar-shifts [data-component=ScheduleRow]').length===1 && document.querySelector('.owner-calendar-shifts [data-component=ScheduleRow]')?.innerText.includes('Synthetic E2E Staff')");
-    await requireDom(cdp,"published window overlays the same staff column",
-      "document.querySelectorAll('.owner-timeline-shift').length===1 && !!document.querySelector('.owner-timeline-shift')?.parentElement.querySelector('.owner-timeline-button') && document.querySelector('.owner-timeline-legend')?.innerText.includes('не свободный слот')");
-    assert.equal(responses.filter(r=>r.path.endsWith("/staging-shift-publication")).length,calendarShiftReads+1,"One published shift read on demand");
-    for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
-      await viewport(cdp,width,height);
-      await checkWidth(cdp,"real calendar shifts "+width+"px");
+    // B-04 read fixture: a second resource with a published shift, but no Booking.
+    // The real publication of the original shift was already exercised above.
+    const shiftOnlyStaff = randomUUID();
+    const shiftOnlyId = randomUUID();
+    const shiftOnlyName = "Synthetic E2E Shift Only";
+    const fixtureTenant = owner.tenantId;
+    try {
+      await runSqlTransaction(pool, async client => {
+        await client.query("INSERT INTO cookie_staff.staff_profiles(tenant_id,id,display_name,active,bookable) VALUES($1,$2,$3,true,false)",[fixtureTenant,shiftOnlyStaff,shiftOnlyName]);
+        await client.query("INSERT INTO cookie_staff.location_assignments(tenant_id,staff_id,location_id,active) VALUES($1,$2,$3,true)",[fixtureTenant,shiftOnlyStaff,locationId]);
+        assert.equal((await client.query(`INSERT INTO cookie_scheduling.shift_windows(tenant_id,id,staff_id,location_id,start_at,end_at,active)
+          SELECT tenant_id,$2::uuid,$3::uuid,location_id,start_at,end_at,true
+          FROM cookie_scheduling.shift_windows WHERE tenant_id=$1::uuid AND id=$4::uuid AND active`,
+          [fixtureTenant,shiftOnlyId,shiftOnlyStaff,shiftId])).rowCount,1);
+        await client.query(`INSERT INTO cookie_scheduling.shift_publish_audit(tenant_id,id,shift_id,actor_identity_id,correlation_id,previous_active,next_active)
+          VALUES($1,$2,$3,$4,$5,false,true)`,[fixtureTenant,randomUUID(),shiftOnlyId,owner.identityId,"synthetic-b04:"+shiftOnlyId]);
+      });
+      const calendarShiftReads = responses.filter(r=>r.path.endsWith("/staging-shift-publication")).length;
+      assert.equal(calendarShiftGets,0,"Calendar must not fetch published shifts before disclosure");
+      assert.equal(await evaluate(cdp,"!!document.querySelector('.owner-calendar-shifts')"),false,"Shift panel must start closed");
+      const twoResources = `(()=>{
+        const grid=document.querySelector(".owner-timeline-grid");
+        if(!grid)return false;
+        const heads=[...grid.querySelectorAll(":scope > h3.owner-timeline-heading")];
+        const lanes=[...grid.querySelectorAll(":scope > .owner-timeline-lane")];
+        const booked=heads.findIndex(h=>h.textContent.trim()==="Synthetic E2E Staff");
+        const shiftOnly=heads.findIndex(h=>h.textContent.trim()===${JSON.stringify(shiftOnlyName)});
+        const rows=[...document.querySelectorAll(".owner-calendar-shifts [data-component=ScheduleRow]")];
+        return heads.length===2&&lanes.length===2&&booked>=0&&shiftOnly>=0&&
+          rows.length===2&&rows.some(r=>r.innerText.includes("Synthetic E2E Staff"))&&rows.some(r=>r.innerText.includes(${JSON.stringify(shiftOnlyName)}))&&
+          lanes[booked].querySelectorAll(".owner-timeline-button").length===1&&lanes[booked].querySelectorAll(".owner-timeline-shift").length===1&&
+          lanes[shiftOnly].querySelectorAll(".owner-timeline-button").length===0&&lanes[shiftOnly].querySelectorAll(".owner-timeline-shift").length===1&&
+          document.querySelector(".owner-timeline-legend")?.innerText.includes("не свободный слот");
+      })()`;
+      await button(cdp,"Показать рабочие смены");
+      await requireDom(cdp,"published shift-only resource beside booked resource",twoResources);
+      assert.equal(responses.filter(r=>r.path.endsWith("/staging-shift-publication")).length,calendarShiftReads+1,"One published shift read on demand");
+      assert.equal(calendarShiftGets,1);
+      for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+        await viewport(cdp,width,height);
+        await checkWidth(cdp,"real calendar shifts "+width+"px");
+        await requireDom(cdp,"both resources survive viewport "+width,twoResources);
+      }
+      await button(cdp,"Скрыть рабочие смены");
+      await requireDom(cdp,"hiding shifts removes shift-only resource without removing booking",
+        "document.querySelectorAll('.owner-timeline-lane').length===1 && !document.querySelector('.owner-timeline-shift') && !!document.querySelector('.owner-timeline-button')");
+      assert.equal(calendarShiftGets,1,"Resize and hide must not fetch shifts");
+      await button(cdp,"Показать рабочие смены");
+      await requireDom(cdp,"reopened shift panel restores both resources",twoResources);
+      assert.equal(calendarShiftGets,2,"Exactly one additional read on explicit reopen");
+      await button(cdp,"Неделя");
+      await requireDom(cdp,"shift panel closes on period change","!document.querySelector('.owner-calendar-shifts') && !document.querySelector('.owner-timeline-shift') && !document.querySelector('.owner-calendar-availability')");
+      await requireDom(cdp,"week reads persisted Booking","document.querySelector('[aria-label=\"Записи за выбранный период\"]')?.innerText.includes('Synthetic E2E Staff')");
+      assert.equal(calendarShiftGets,2,"Period change must not fetch shifts");
+    } finally {
+      await runSqlTransaction(pool, async client => {
+        await client.query("DELETE FROM cookie_scheduling.shift_publish_audit WHERE tenant_id=$1 AND shift_id=$2",[fixtureTenant,shiftOnlyId]);
+        await client.query("DELETE FROM cookie_scheduling.shift_windows WHERE tenant_id=$1 AND id=$2",[fixtureTenant,shiftOnlyId]);
+        await client.query("DELETE FROM cookie_staff.location_assignments WHERE tenant_id=$1 AND staff_id=$2",[fixtureTenant,shiftOnlyStaff]);
+        await client.query("DELETE FROM cookie_staff.staff_profiles WHERE tenant_id=$1 AND id=$2",[fixtureTenant,shiftOnlyStaff]);
+      });
     }
-    await button(cdp,"Скрыть рабочие смены");
-    await requireDom(cdp,"hiding shifts removes overlay without removing bookings",
-      "!document.querySelector('.owner-timeline-shift') && !!document.querySelector('.owner-timeline-button')");
-    await button(cdp,"Показать рабочие смены");
-    await requireDom(cdp,"reopened shift panel restores overlay","!!document.querySelector('.owner-timeline-shift')");
-    await button(cdp,"Неделя");
-    await requireDom(cdp,"shift panel closes on period change","!document.querySelector('.owner-calendar-shifts') && !document.querySelector('.owner-timeline-shift') && !document.querySelector('.owner-calendar-availability')");
-    await requireDom(cdp,"week reads persisted Booking","document.querySelector('[aria-label=\"Записи за выбранный период\"]')?.innerText.includes('Synthetic E2E Staff')");
     await requireDom(cdp,"seven local day groups without duplicate booking","document.querySelectorAll('.owner-week-day').length===7 && document.querySelectorAll('.owner-week-day [data-booking-id]').length===1");
     assert.ok(responses.some(r=>r.status===200&&r.path.endsWith("/owner-calendar")));
     const monthReadsBefore=responses.filter(r=>r.path.endsWith("/owner-calendar-month")).length;
