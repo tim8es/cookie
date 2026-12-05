@@ -199,4 +199,70 @@
       gap: 16px;
     }
   }
+  /* RC9.4: keep the day feed early on mobile without hiding its context. */
+  @media (max-width: 680px) {
+    .owner-day-overview {
+      gap: 8px;
+    }
+    .overview-context {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 4px;
+    }
+    .overview-context .field {
+      display: grid;
+      grid-template-columns: minmax(0, 6.25rem) minmax(0, 1fr);
+      align-items: center;
+      gap: 8px;
+      margin: 0;
+    }
+    .overview-context select {
+      min-height: 44px;
+      font-size: 16px;
+    }
+    .overview-context p.owner-form-note,
+    .owner-day-overview > p.owner-form-note {
+      display: block;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--rhythm-muted, var(--muted-foreground));
+      font-size: 12px;
+      line-height: 1.35;
+    }
+    .overview-board {
+      gap: 12px;
+    }
+    .overview-day-feed {
+      padding: 16px;
+      gap: 10px;
+    }
+    .overview-day-feed h2 {
+      margin: 0;
+      font-size: 18px;
+      line-height: 1.3;
+    }
+    .overview-visit-list :global(.rhythm-record) {
+      display: grid;
+      grid-template-columns: minmax(0, 6rem) minmax(0, 1fr);
+      align-items: start;
+      gap: 8px 10px;
+    }
+    .overview-visit-list :global(.rhythm-record > *) { min-width: 0; }
+    .overview-visit-list :global(.rhythm-record > .rhythm-trailing) {
+      max-width: 100%;
+      text-align: start;
+    }
+    .overview-visit-list :global(.rhythm-copy) { overflow-wrap: anywhere; }
+    .overview-visit-list :global(.rhythm-record > button) { justify-self: start; }
+    .overview-day-feed .empty-mini {
+      min-height: 76px;
+      margin: 0;
+      padding: 12px 0;
+    }
+    .overview-calendar-action {
+      padding-top: 10px;
+    }
+  }
 </style>
