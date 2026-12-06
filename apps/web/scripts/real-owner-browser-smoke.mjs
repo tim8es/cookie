@@ -1465,6 +1465,17 @@ async function main() {
     for(const [width,height] of [[320,568],[375,812],[768,900],[1366,900],[1440,900]]) {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"RC9.4 week grid "+width+"px");
+      await requireDom(cdp,"B-08 note order and usable viewport "+width,`(()=>{
+        const root=document.documentElement,section=document.querySelector('.schedule-week');
+        const notes=section&&[...section.querySelectorAll('.week-note-mobile,.week-note-desktop')].filter(e=>e.checkVisibility());
+        if(!notes||notes.length!==1)return false;
+        const note=notes[0], mobile=${width<768};
+        if(!mobile)return note.classList.contains('week-note-desktop');
+        const grid=section.querySelector('.week-mobile');
+        return !!grid&&note.classList.contains('week-note-mobile')&&
+          !!(grid.compareDocumentPosition(note)&Node.DOCUMENT_POSITION_FOLLOWING)&&
+          root.scrollWidth<=root.clientWidth+1&&document.body.scrollWidth<=root.clientWidth+1;
+      })()`);
       await requireDom(cdp,"date controls adapt to width "+width,`(()=>{
         const input=document.querySelector('.schedule-week input[type=date]'), toggle=document.querySelector('.week-date-toggle');
         if(!input||!toggle)return false;

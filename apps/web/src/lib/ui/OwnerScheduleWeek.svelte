@@ -86,7 +86,10 @@
       {@render filters()}
     </div>
   </div>
-  <p class="owner-form-note">Смены из текущей серверной выдачи. Даты — по часовому поясу каждого филиала. Пустая ячейка не означает выходной или свободное время.</p>
+  {#snippet weekExplanation(mobile: boolean)}
+    <p class="owner-form-note" class:week-note-mobile={mobile} class:week-note-desktop={!mobile}>Смены из текущей серверной выдачи. Даты — по часовому поясу каждого филиала. Пустая ячейка не означает выходной или свободное время.</p>
+  {/snippet}
+  {@render weekExplanation(false)}
   {#if incomplete}
     <p role="status">Выдача неполная: часть смен может отсутствовать.</p>
   {/if}
@@ -159,6 +162,7 @@
   {:else}
     <p role="status">На выбранной неделе нет смен в текущей выдаче.</p>
   {/if}
+  {@render weekExplanation(true)}
 </section>
 
 <style>
@@ -182,7 +186,10 @@
     .week-controls, .week-filters { flex-basis: 100%; }
   }
   .week-range :global(.week-date-toggle) { display: none; }
+  .schedule-week > .week-note-mobile { display: none; }
   @media (max-width: 767px) {
+    .schedule-week > .week-note-desktop { display: none; }
+    .schedule-week > .week-note-mobile { display: block; }
     .week-range .week-range-static { display: none; }
     .week-range :global(.week-date-toggle) {
       display: inline-flex; width: 100%; min-width: 0;
