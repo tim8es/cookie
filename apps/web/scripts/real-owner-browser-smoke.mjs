@@ -1464,6 +1464,46 @@ async function main() {
           columns:desktop?.querySelectorAll('[role=columnheader]').length,days:mobile?.querySelectorAll('.week-mobile-day').length};
       })()`);
       assert.deepEqual(grid,{desktop:width>=1100,mobile:width<1100,columns:8,days:7});
+      if ([320,375,1366].includes(width)) {
+        const cell = '[data-week-date='+JSON.stringify(date)+']';
+        const desktop = '.week-desktop '+cell+' [data-week-state=published]';
+        const mobile = '.week-mobile '+cell+' [data-week-state=published]';
+        const full = await evaluate(cdp, `document.querySelector(${JSON.stringify(desktop+" > span")})?.textContent.trim()`);
+        assert.ok(full?.includes("10:00") && full.includes("18:00") && full.includes(BRANCH_ZONE));
+        if (width === 1366) {
+          await requireDom(cdp,"desktop keeps full shift interval",`(()=>{
+            const t=document.querySelector(${JSON.stringify(desktop)});
+            return !!t?.getClientRects().length && !t.querySelector('summary') &&
+              t.querySelector('small')?.textContent==='Опубликована в тестовом контуре';
+          })()`);
+        } else {
+          const mobileSelector=JSON.stringify(mobile);
+          await requireDom(cdp,"compact mobile shift and empty days "+width,`(()=>{
+            const t=document.querySelector(${mobileSelector}),d=t?.closest('.week-mobile-day');
+            const p=t?.closest('.week-mobile-person'),s=t?.querySelector('summary');
+            if(!d||!p||!s||t.open)return false;
+            const h=d.querySelector('h3').getBoundingClientRect(),n=p.querySelector(':scope > strong').getBoundingClientRect();
+            const r=t.getBoundingClientRect(),b=s.getBoundingClientRect();
+            return h.right<=n.left+1 && n.right<=r.left+1 && b.height>=44 &&
+              [d,p,t,s].every(e=>e.scrollWidth<=e.clientWidth+1) &&
+              s.querySelector('.week-short-time')?.textContent.trim()==='10:00–18:00' &&
+              s.querySelector('.week-branch')?.textContent.trim()===${JSON.stringify(BRANCH_NAME)} &&
+              s.querySelector('small')?.textContent==='Опубликована в тестовом контуре' &&
+              !t.querySelector('.week-full-time').checkVisibility() &&
+              [...document.querySelectorAll('.week-mobile .week-mobile-day')].filter(e=>!e.querySelector('[data-week-state]'))
+                .every(e=>e.querySelector('.week-empty')?.textContent.trim()==='Нет смен в текущей выдаче');
+          })()`);
+          await evaluate(cdp,`document.querySelector(${mobileSelector}).querySelector('summary').focus()`);
+          for (const type of ["keyDown","keyUp"]) await cdp.send("Input.dispatchKeyEvent",{type,key:"Enter",code:"Enter",windowsVirtualKeyCode:13,...(type==="keyDown"?{text:"\r",unmodifiedText:"\r"}:{})});
+          await requireDom(cdp,"full interval accessible through native details",`(()=>{
+            const t=document.querySelector(${mobileSelector}),p=t?.querySelector('.week-full-time');
+            return t?.open && p?.checkVisibility() && p.textContent.trim()===${JSON.stringify(full)};
+          })()`);
+          for (const type of ["keyDown","keyUp"]) await cdp.send("Input.dispatchKeyEvent",{type,key:"Enter",code:"Enter",windowsVirtualKeyCode:13,...(type==="keyDown"?{text:"\r",unmodifiedText:"\r"}:{})});
+          await requireDom(cdp,"mobile disclosure closes",`!document.querySelector(${mobileSelector}).open`);
+          await checkWidth(cdp,"compact B-08 "+width);
+        }
+      }
     }
     await viewport(cdp,375,812);
     const publishedWeekTile=".week-mobile [data-week-date="+JSON.stringify(date)+"] [data-week-state=published]";
