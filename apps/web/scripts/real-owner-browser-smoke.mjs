@@ -159,6 +159,24 @@ async function viewport(cdp, width, height) {
   });
 }
 
+async function checkAuthEntryWidth(cdp, screen) {
+  await checkWidth(cdp,screen);
+  await requireDom(cdp,screen+" fits usable viewport",`(()=>{
+    const root=document.documentElement;
+    const entry=document.querySelector('.identity-auth-page');
+    const card=entry?.querySelector('.identity-auth-card');
+    if(!entry||!card||root.scrollWidth>root.clientWidth+1||
+      document.body.scrollWidth>root.clientWidth+1)return false;
+    const controls=[...card.querySelectorAll('button[data-slot=button],input[data-slot=input]')];
+    return controls.length>0&&[entry,card,...controls].every(node=>{
+      const rect=node.getBoundingClientRect();
+      return rect.left>=-1&&rect.right<=root.clientWidth+1&&
+        node.scrollWidth<=node.clientWidth+1;
+    });
+  })()`);
+  await checkLabeledControls(cdp,screen);
+}
+
 // Evidence only: never compare synthetic rows to a reference with different
 // data or claim visual approval. Capture only checked, synthetic real states.
 const visualDir = resolve("apps/web/artifacts/real-runtime-visual");
@@ -208,6 +226,13 @@ async function captureRealVisual(cdp, key) {
       assert.equal(metadata.height,height);
       assert.equal(metadata.dpr,1);
       await checkWidth(cdp,"real visual "+key+" "+width);
+      if (key === "B-06-service-directory" && width === 320) {
+        await requireDom(cdp,"B-06 fits usable viewport at 320px",`(()=>{
+          const root=document.documentElement;
+          return root.scrollWidth<=root.clientWidth+1 &&
+            document.body.scrollWidth<=root.clientWidth+1 && Math.abs(scrollX)<=1;
+        })()`);
+      }
       if (["B-05-confirmed-detail", "B-05-reschedule-slots"].includes(key) &&
           [320, 375, 1366].includes(width)) {
         const move = key === "B-05-reschedule-slots";
@@ -295,6 +320,53 @@ async function captureRealVisual(cdp, key) {
       const publicRoute=["/","/overview","/calendar","/services","/staff","/schedule","/locations"].includes(route)?route:"other";
       visualRecords.push({key,...visualStates[key],route:publicRoute,file,...metadata,
         actual:"CAPTURED",reference:"NOT RUN",diff:"NOT RUN",visualAcceptance:"NOT RUN"});
+      if (key === "B-06-service-directory" && width === 320) {
+        // Preserve the ordinary top-of-page image; additionally show the
+        // actual first service and its edit action after vertical scrolling.
+        const scrolled = await evaluate(cdp, `(async()=>{
+          const root=document.documentElement;
+          const row=document.querySelector(".service-catalog [data-component=RecordRow]");
+          const name=row?.querySelector(".rhythm-copy strong");
+          const edit=row?.querySelector("button.rhythm-action");
+          const nav=document.querySelector(".verified-owner-shell .mobile-nav");
+          if (!row||!name||!edit||!nav) return null;
+          row.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"});
+          await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+          const box=node=>{
+            const {left,right,top,bottom,width,height}=node.getBoundingClientRect();
+            return {left,right,top,bottom,width,height};
+          };
+          const hit=node=>{
+            const r=box(node);
+            return node.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2));
+          };
+          return {scrollY,scrollX,usable:root.clientWidth,document:root.scrollWidth,
+            body:document.body.scrollWidth,row:box(row),edit:box(edit),
+            navTop:box(nav).top,nameVisible:hit(name),editHit:hit(edit),
+            enabled:!edit.disabled,label:edit.getAttribute("aria-label"),
+            expectedLabel:"Изменить услугу: "+name.textContent.trim()};
+        })()`);
+        assert.ok(scrolled && scrolled.scrollY>0 && Math.abs(scrolled.scrollX)<=1 &&
+          scrolled.document<=scrolled.usable+1 && scrolled.body<=scrolled.usable+1 &&
+          scrolled.row.left>=-1 && scrolled.row.right<=scrolled.usable+1 &&
+          scrolled.row.top>=0 && scrolled.row.bottom<=scrolled.navTop+1 &&
+          scrolled.edit.width>=44 && scrolled.edit.height>=44 &&
+          scrolled.nameVisible && scrolled.editHit && scrolled.enabled &&
+          scrolled.label===scrolled.expectedLabel,
+          "B-06 scrolled row and edit action must be reachable at 320px: "+JSON.stringify(scrolled));
+        const screenshot=await cdp.send("Page.captureScreenshot",{
+          format:"png",fromSurface:true,captureBeyondViewport:false,
+        });
+        const png=Buffer.from(screenshot.data,"base64");
+        assert.ok(png.length>1500,"Empty B-06 scrolled screenshot");
+        assert.equal(png.readUInt32BE(16),width);
+        assert.equal(png.readUInt32BE(20),height);
+        const scrolledFile="B-06-service-directory-scrolled-320.png";
+        writeFileSync(join(visualDir,scrolledFile),png);
+        visualRecords.at(-1).supplemental={file:scrolledFile,actual:"CAPTURED",
+          state:"populated-directory-scrolled",...scrolled};
+        await evaluate(cdp,"window.scrollTo(0,0)");
+      }
     }
   } finally {
     await viewport(cdp,previous.width,previous.height);
@@ -707,8 +779,7 @@ async function main() {
     assert.equal(responses.filter(deferredOwnerRoute).length,0,"Owner page loaded before verification");
     for (const [width, height] of [[320,568],[375,812],[1280,800]]) {
       await viewport(cdp,width,height);
-      await checkWidth(cdp,"self-service role selection "+width+"px");
-      await checkLabeledControls(cdp,"self-service role selection "+width+"px");
+      await checkAuthEntryWidth(cdp,"B-01 role selection "+width+"px");
     }
     await viewport(cdp,375,812);
 
@@ -725,8 +796,18 @@ async function main() {
     await requireDom(cdp, "business signup role", "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Я представляю бизнес')");
     await button(cdp, "Я представляю бизнес");
     await requireDom(cdp,"login heading focused","document.activeElement?.id==='identity-auth-title' && document.activeElement.textContent==='Вход в kuki'");
+    for (const [width,height] of [[320,568],[375,812],[1280,800]]) {
+      await viewport(cdp,width,height);
+      await checkAuthEntryWidth(cdp,"B-01 login "+width+"px");
+    }
+    await viewport(cdp,375,812);
     await button(cdp, "Создать учётную запись");
     await requireDom(cdp,"registration heading focused","document.activeElement?.id==='identity-auth-title' && document.activeElement.textContent==='Создать учётную запись'");
+    for (const [width,height] of [[320,568],[375,812],[1280,800]]) {
+      await viewport(cdp,width,height);
+      await checkAuthEntryWidth(cdp,"B-01 registration "+width+"px");
+    }
+    await viewport(cdp,375,812);
     await requireDom(cdp, "single Telegram registration action", "[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Зарегистрироваться через Telegram').length===1");
     await evaluate(cdp, "window.__cookieOrganizationLookupCount=0;const nativeFetch=window.fetch.bind(window);window.fetch=(input,init)=>{const path=new URL(String(input),window.location.href).pathname;if(path==='/v1/auth/identity/organizations'&&window.__cookieOrganizationLookupCount++===0)return Promise.resolve(new Response(null,{status:503}));return nativeFetch(input,init);};");
     await button(cdp, "Зарегистрироваться через Telegram");

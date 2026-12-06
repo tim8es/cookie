@@ -195,3 +195,17 @@
     flex-direction: column;
   }
 }
+
+@media (max-width: 360px) {
+  /* B-01: a classic scrollbar can make the usable viewport narrower than 320px. */
+  body:has(.identity-auth-entry) { min-width: 0; }
+  .identity-auth-entry .identity-auth-card,
+  .identity-auth-entry .identity-auth-fields,
+  .identity-auth-entry .identity-role-options { grid-template-columns: minmax(0, 1fr); }
+  .identity-auth-entry button[data-slot=button] {
+    min-width: 0;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
