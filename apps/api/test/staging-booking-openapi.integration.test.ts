@@ -8,7 +8,11 @@ import { Pool } from "pg";
 import { createApp } from "../src/app.js";
 import { saveOwnerBookingPolicy } from "../src/booking-policy-config.js";
 import { verifyTenantActor } from "../src/session-context.js";
-import { createStagingCustomerBookingWithPolicySnapshot } from "../../../packages/domain-booking/src/create.js";
+import {
+  createStagingCustomerBooking,
+  createStagingCustomerBookingWithPolicySnapshot,
+} from "../../../packages/domain-booking/src/create.js";
+import { cancelStagingCustomerBookingWithPolicySnapshot } from "../../../packages/domain-booking/src/cancel.js";
 import { readBookingPolicySnapshot } from "../../../packages/domain-booking/src/policy-snapshot.js";
 import { resolveBookingPolicySnapshot } from "../../../packages/domain-tenancy/src/service-booking-policy.js";
 import { provisionStagingCustomer } from "../../../packages/domain-customers/src/staging-customer.js";
@@ -320,10 +324,12 @@ test(
         200,
         await get(cancelCapability),
       );
+      const cancelKey = randomUUID();
       const cancelled = await post(
         "/staging-customer-cancellation/" + bookingId,
         token,
         {},
+        cancelKey,
       );
       assertStagingBookingResponse(
         "staging-customer-cancellation/{bookingId}",
@@ -383,7 +389,7 @@ test(
       await saveOwnerBookingPolicy(pool, verifiedOwner, {
         expectedRevision: 1,
         config: {
-          customerCancelCutoffMinutes: 0,
+          customerCancelCutoffMinutes: 10080,
           customerRescheduleCutoffMinutes: 120,
         },
       });
@@ -397,6 +403,115 @@ test(
         ),
         optedIn,
       );
+      assert.deepEqual(await readSnapshot(optedIn.bookingId), {
+        kind: "snapshot",
+        snapshot: { cancelCutoffMinutes: 0, rescheduleCutoffMinutes: 90 },
+      });
+
+      // Old HTTP mode still permits its legacy booking. Authorized replay
+      // must return that receipt even in snapshot mode, without a new write.
+      const cancel = (id: string, key = randomUUID()) =>
+        cancelStagingCustomerBookingWithPolicySnapshot(pool, {
+          actor,
+          bookingId: id,
+          idempotencyKey: key,
+        });
+      assert.deepEqual(await cancel(bookingId, cancelKey), cancelled.json());
+
+      const expired = await createStagingCustomerBookingWithPolicySnapshot(
+        pool,
+        {
+          ...optInCommand,
+          startAt: date + "T14:15:00Z",
+          idempotencyKey: randomUUID(),
+        },
+        resolveBookingPolicySnapshot,
+      );
+      assert.deepEqual(await readSnapshot(expired.bookingId), {
+        kind: "snapshot",
+        snapshot: { cancelCutoffMinutes: 10080, rescheduleCutoffMinutes: 120 },
+      });
+      // The live rule is now stricter, but the stored zero still permits cancel.
+      const ledger = async () =>
+        (
+          await pool.query(
+            `SELECT
+          (SELECT count(*)::int FROM cookie_booking.command_receipts
+            WHERE tenant_id=$1 AND operation='booking.cancel') AS receipts,
+          (SELECT count(*)::int FROM cookie_booking.booking_state_audit
+            WHERE tenant_id=$1 AND command='booking.cancel') AS audits,
+          (SELECT count(*)::int FROM cookie_jobs.outbox_events
+            WHERE tenant_id=$1 AND topic='booking.cancelled') AS events`,
+            [tenant],
+          )
+        ).rows[0];
+      const before = await ledger();
+      const key = randomUUID();
+      const snapshotCancelled = await cancel(optedIn.bookingId, key);
+      assert.equal(snapshotCancelled.status, "CancelledByClient");
+      assert.deepEqual(await cancel(optedIn.bookingId, key), snapshotCancelled);
+      assert.deepEqual(await ledger(), {
+        receipts: before.receipts + 1,
+        audits: before.audits + 1,
+        events: before.events + 1,
+      });
+
+      await saveOwnerBookingPolicy(pool, verifiedOwner, {
+        expectedRevision: 2,
+        config: {
+          customerCancelCutoffMinutes: null,
+          customerRescheduleCutoffMinutes: 0,
+        },
+      });
+      const noRule = await createStagingCustomerBookingWithPolicySnapshot(
+        pool,
+        {
+          ...optInCommand,
+          startAt: date + "T15:30:00Z",
+          idempotencyKey: randomUUID(),
+        },
+        resolveBookingPolicySnapshot,
+      );
+      const legacy = await createStagingCustomerBooking(pool, {
+        ...optInCommand,
+        startAt: date + "T16:45:00Z",
+        idempotencyKey: randomUUID(),
+      });
+      assert.deepEqual(await readSnapshot(noRule.bookingId), {
+        kind: "snapshot",
+        snapshot: { cancelCutoffMinutes: null, rescheduleCutoffMinutes: 0 },
+      });
+      assert.deepEqual(await readSnapshot(legacy.bookingId), {
+        kind: "legacy",
+      });
+      // A new live zero must not replace legacy, missing or expired terms.
+      await saveOwnerBookingPolicy(pool, verifiedOwner, {
+        expectedRevision: 3,
+        config: {
+          customerCancelCutoffMinutes: 0,
+          customerRescheduleCutoffMinutes: 0,
+        },
+      });
+      const beforeDenied = await ledger();
+      for (const id of [
+        expired.bookingId,
+        noRule.bookingId,
+        legacy.bookingId,
+      ]) {
+        await assert.rejects(cancel(id), {
+          code: "CANCELLATION_POLICY_DENIED",
+        });
+        assert.equal(
+          (
+            await pool.query(
+              "SELECT status FROM cookie_booking.bookings WHERE tenant_id=$1 AND id=$2",
+              [tenant, id],
+            )
+          ).rows[0]?.status,
+          "Confirmed",
+        );
+      }
+      assert.deepEqual(await ledger(), beforeDenied);
       assert.deepEqual(await readSnapshot(optedIn.bookingId), {
         kind: "snapshot",
         snapshot: { cancelCutoffMinutes: 0, rescheduleCutoffMinutes: 90 },

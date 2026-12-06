@@ -12,6 +12,10 @@ import {
   AuthorizationDeniedError,
 } from "../../platform-identity/src/index.js";
 import { readStagingCustomerContext } from "../../domain-customers/src/index.js";
+import {
+  evaluateBookingPolicyDeadline,
+  readBookingPolicySnapshot,
+} from "./policy-snapshot.js";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -156,6 +160,16 @@ export async function cancelStagingCustomerBooking(
   );
 }
 
+/** Explicit internal opt-in only. Existing HTTP/staging cutoff stays unchanged. */
+export async function cancelStagingCustomerBookingWithPolicySnapshot(
+  pool: Pool,
+  input: InternalCancelBooking,
+): Promise<CancelledBookingReceipt<"CancelledByClient">> {
+  if (!input?.actor?.opaqueSessionAuthority)
+    throw new AuthorizationDeniedError();
+  return cancelBooking(pool, input, "CancelledByClient", "stored-snapshot");
+}
+
 /** Synthetic operator-controlled staging only. The current owner and exact
  * branch must be authorized in the same transaction even for receipt replay.
  * Deadline policy applies to new writes, not authorized replays (#285). */
@@ -197,7 +211,7 @@ async function cancelBooking<
   pool: Pool,
   input: InternalCancelBooking,
   status: Status,
-  assertMayCancel: AssertBookingMayCancel,
+  assertMayCancel: AssertBookingMayCancel | "stored-snapshot",
   cutoffMinutes?: number,
   ownerLocationId?: string,
 ): Promise<CancelledBookingReceipt<Status>> {
@@ -315,16 +329,42 @@ async function cancelBooking<
       throw new CancelBookingFailure("BOOKING_NOT_CONFIRMED");
     }
 
+    let mutationCutoff = cutoffMinutes;
     try {
-      await assertMayCancel(client, {
-        tenantId,
-        bookingId: input.bookingId,
-        staffId: current.staff_id,
-        locationId: current.location_id,
-        startAt: current.start_at.toISOString(),
-        endAt: current.end_at.toISOString(),
-        customerId: current.customer_id,
-      });
+      if (assertMayCancel === "stored-snapshot") {
+        if (!staging)
+          throw new CancelBookingFailure("CANCELLATION_POLICY_DENIED");
+        const policy = await readBookingPolicySnapshot(
+          client,
+          tenantId,
+          current.id,
+        );
+        const clock = await client.query<{ now: Date }>(
+          "SELECT clock_timestamp() AS now",
+        );
+        const now = clock.rows[0]?.now;
+        if (
+          !now ||
+          evaluateBookingPolicyDeadline(policy, "cancel", now, current.start_at)
+            .kind !== "within-deadline" ||
+          policy.kind !== "snapshot" ||
+          policy.snapshot.cancelCutoffMinutes === null
+        ) {
+          throw new CancelBookingFailure("CANCELLATION_POLICY_DENIED");
+        }
+        // Carry the immutable cutoff into the existing final SQL time guard.
+        mutationCutoff = policy.snapshot.cancelCutoffMinutes;
+      } else {
+        await assertMayCancel(client, {
+          tenantId,
+          bookingId: input.bookingId,
+          staffId: current.staff_id,
+          locationId: current.location_id,
+          startAt: current.start_at.toISOString(),
+          endAt: current.end_at.toISOString(),
+          customerId: current.customer_id,
+        });
+      }
     } catch {
       // Never expose policy-adapter internals to an eventual API.
       throw new CancelBookingFailure("CANCELLATION_POLICY_DENIED");
@@ -336,12 +376,12 @@ async function cancelBooking<
         WHERE tenant_id=$1::uuid AND id=$2::uuid AND status='Confirmed'
           AND ($4::int IS NULL OR start_at > clock_timestamp() + $4::int * interval '1 minute')
         RETURNING cancelled_at`,
-      [tenantId, input.bookingId, status, cutoffMinutes ?? null],
+      [tenantId, input.bookingId, status, mutationCutoff ?? null],
     );
     const cancelled = updated.rows[0];
     if (!cancelled) {
       throw new CancelBookingFailure(
-        cutoffMinutes !== undefined
+        mutationCutoff !== undefined
           ? "CANCELLATION_POLICY_DENIED"
           : "BOOKING_NOT_CONFIRMED",
       );
