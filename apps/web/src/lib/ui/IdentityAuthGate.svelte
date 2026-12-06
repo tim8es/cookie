@@ -742,6 +742,23 @@
 <section bind:this={authRoot} class="identity-auth-page"
   class:identity-auth-entry={!identitySession && !signingOut && (page === "choose-role" || page === "login" || page === "register")}
   aria-labelledby="identity-auth-title">
+  {#if !identitySession && !signingOut && (page === "choose-role" || page === "login" || page === "register")}
+    <aside class="identity-auth-story">
+      {#if customerSurface || role === "customer"}
+        <div>
+          <h2>Ваше время<br />уже в плане.</h2>
+          <p>Войдите, чтобы подтвердить запись и управлять визитами.</p>
+        </div>
+        <div class="identity-auth-story-note">Ваши визиты доступны только после проверки входа.</div>
+      {:else}
+        <div>
+          <h2>Спокойный<br />рабочий день.</h2>
+          <p>Один аккаунт — для управления салоном, работы в команде и личных записей.</p>
+        </div>
+        <div class="identity-auth-story-note">Один вход, только доступные организации и роли.</div>
+      {/if}
+    </aside>
+  {/if}
   <div class="identity-auth-card">
     <span class="identity-auth-overline">kuki / ПРОВЕРЕННЫЙ ВХОД</span>
     {#if signingOut}
