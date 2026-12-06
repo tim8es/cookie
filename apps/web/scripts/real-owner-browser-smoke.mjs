@@ -1302,9 +1302,11 @@ async function main() {
     assert.deepEqual(beforeStaffReload.rows[0], { profiles: 1, receipts: 1 });
     assert.equal(await evaluate(cdp, "localStorage.length + sessionStorage.length"), 0);
     await cdp.send("Page.reload", { ignoreCache: true });
-    await requireDom(cdp, "owner session restored after Staff create reload",
+    script = await loadAndEnterTelegram(cdp, origin, signedProof(botToken, userId), script, "business");
+    await button(cdp, "Мастера");
+    await requireDom(cdp, "same owner identity reauthenticated after Staff create reload",
       "document.querySelector('.real-owner-nav') && location.pathname==='/staff'");
-    await requireDom(cdp, "committed Staff appears from fresh server read after reload",
+    await requireDom(cdp, "committed Staff appears from fresh server read after same-identity reauthentication",
       "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Staff')");
     assert.equal(await evaluate(cdp,
       "document.body.innerText.includes('Результат создания неизвестен') || document.body.innerText.includes('Сервер не подтвердил результат создания профиля.')"), false,
