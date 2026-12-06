@@ -363,6 +363,128 @@ async function main() {
     assert.deepEqual(external, []);
     assert.deepEqual(errors, []);
     console.log("PASS #309 API email login 200, workspace 201, overview 200; DOM owner overview; SQL same Identity owns exactly one Organization and first Location with active owner role.");
+
+
+    // Positive B-01 password recovery through the existing browser UI and
+    // the same disposable sendmail-to-file sink used for registration.
+    phase = "owner logout before password recovery";
+    await requireDom(cdp, "workspace account menu before recovery",
+      "document.querySelector('.workspace-account button.rhythm-popover-trigger')?.getClientRects().length");
+    await evaluate(cdp, "document.querySelector('.workspace-account button.rhythm-popover-trigger').click()");
+    await requireDom(cdp, "visible owner logout menu item",
+      "[...document.querySelectorAll('button')].some(b=>b.getClientRects().length&&!b.disabled&&b.textContent.trim()==='Выйти')");
+    marker = responses.length;
+    await button(cdp, "Выйти");
+    await http(marker, "/v1/auth/identity/logout", 204);
+    await requireDom(cdp, "server-confirmed owner logout before recovery",
+      "document.body.innerText.includes('Вы вышли. Серверная сессия отозвана.') && !document.querySelector('.real-owner-nav') && document.querySelector('#identity-auth-title')?.textContent==='Кто вы?'");
+
+    phase = "open forgot-password form";
+    await button(cdp, "Я представляю бизнес");
+    await requireDom(cdp, "email login after owner logout",
+      "document.querySelector('#identity-email:not(:disabled)') && document.querySelector('#identity-password:not(:disabled)')");
+    await button(cdp, "Забыли пароль?");
+    await requireDom(cdp, "password recovery request form",
+      "document.querySelector('#recovery-email:not(:disabled)') && document.querySelector('#identity-auth-title')?.textContent==='Восстановление пароля'");
+    await fill(cdp, "#recovery-email", email);
+
+    phase = "password recovery request and actual local mail delivery";
+    // Remove the earlier registration message so only a newly delivered
+    // recovery message can satisfy this positive end-to-end scenario.
+    rmSync(message, { force: true });
+    marker = responses.length;
+    await button(cdp, "Отправить ссылку");
+    await http(marker, "/v1/auth/email/password-recovery/request", 202);
+    await requireDom(cdp, "generic password recovery acknowledgement",
+      "document.querySelector('#identity-auth-title')?.textContent==='Восстановление пароля' && document.body.innerText.includes('Если для адреса есть аккаунт, письмо для восстановления будет отправлено.')");
+    await poll("recovery MIME submitted to private file", async () => {
+      if (!existsSync(message)) return false;
+      const result = await pool.query(
+        "SELECT status FROM cookie_identity.auth_mail_jobs WHERE purpose='password-recovery'",
+      );
+      return result.rowCount === 1 && result.rows[0].status === "submitted";
+    }, 20000);
+
+    const recoveryMime = readFileSync(message, "utf8");
+    const recoveryBoundary = recoveryMime.indexOf("\r\n\r\n");
+    assert.ok(recoveryBoundary > 0);
+    const recoveryHeaders = recoveryMime.slice(0, recoveryBoundary).split("\r\n");
+    assert.ok(recoveryHeaders.includes("To: <" + email + ">"));
+    assert.ok(recoveryHeaders.includes("Subject: Reset your kuki password"));
+    assert.ok(recoveryHeaders.includes("Content-Transfer-Encoding: base64"));
+    const recoveryBody = Buffer.from(
+      recoveryMime.slice(recoveryBoundary + 4),
+      "base64",
+    ).toString("utf8");
+    const recoveryLinks = recoveryBody.split(/\r?\n/).filter(line => line.startsWith("https://"));
+    assert.equal(recoveryLinks.length, 1);
+    const recoveryLink = new URL(recoveryLinks[0]);
+    assert.equal(recoveryLink.origin, publicOrigin);
+    assert.equal(recoveryLink.pathname, "/recover");
+    assert.equal(recoveryLink.search, "");
+    assert.ok(/^#token=ep_[A-Za-z0-9_-]{43}$/.test(recoveryLink.hash));
+    const recoveryTokenDigest = createHash("sha256")
+      .update(recoveryLink.hash.slice(7))
+      .digest();
+    assert.equal((await pool.query(
+      "SELECT 1 FROM cookie_identity.email_password_recovery_challenges WHERE email_hmac_sha256=$1 AND token_sha256=$2",
+      [fingerprint, recoveryTokenDigest],
+    )).rowCount, 1);
+    console.log("PASS B-01 recovery request 202; matching synthetic recovery challenge and message submitted to isolated local mail sink.");
+
+    phase = "open recovery link and set a new password";
+    // The message contains an HTTPS public URL. Validate its origin above,
+    // then open only the same path/fragment on this disposable loopback API.
+    await cdp.send("Page.navigate", {
+      url: new URL(recoveryLink.pathname + recoveryLink.hash, origin).href,
+    });
+    await requireDom(cdp, "password recovery completion form",
+      "document.querySelector('#recovery-password:not(:disabled)') && document.querySelector('#identity-auth-title')?.textContent==='Задайте новый пароль' && !document.querySelector('.real-owner-nav')");
+    const recoveredPassword = randomBytes(24).toString("base64url");
+    await fill(cdp, "#recovery-password", recoveredPassword);
+    marker = responses.length;
+    await button(cdp, "Изменить пароль");
+    await http(marker, "/v1/auth/email/password-recovery/complete", 204);
+    await requireDom(cdp, "password changed and recovery proof removed",
+      "location.pathname==='/recover' && location.hash==='' && document.querySelector('#identity-email:not(:disabled)') && document.querySelector('#identity-password:not(:disabled)') && document.body.innerText.includes('Пароль изменён. Войдите с новым паролем.') && !document.querySelector('.real-owner-nav')");
+    assert.equal((await pool.query(
+      "SELECT 1 FROM cookie_identity.email_password_recovery_challenges WHERE token_sha256=$1",
+      [recoveryTokenDigest],
+    )).rowCount, 0);
+    console.log("PASS B-01 recovery link opened in compiled app; password completion returned 204 and cleared the URL proof.");
+
+    phase = "login with recovered password and restore the existing owner overview";
+    await fill(cdp, "#identity-email", email);
+    await fill(cdp, "#identity-password", recoveredPassword);
+    marker = responses.length;
+    await button(cdp, "Войти по email");
+    await http(marker, "/v1/auth/email/login", 200);
+    await http(marker, "/v1/auth/identity/organizations", 200);
+    await requireDom(cdp, "recovered identity and existing business role",
+      "document.querySelector('#identity-auth-title')?.textContent==='Настройте kuki' && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Я представляю бизнес'&&!b.disabled)");
+    await button(cdp, "Я представляю бизнес");
+    await requireDom(cdp, "existing owner organization after password recovery",
+      "document.querySelector('.identity-organization-list')?.innerText.includes(" + JSON.stringify(organization) + ")");
+    const selectedExistingOrganization = await evaluate(cdp,
+      "(()=>{const name=" + JSON.stringify(organization) + ";const b=[...document.querySelectorAll('.identity-organization-list button')].find(b=>b.getClientRects().length&&!b.disabled&&b.textContent.includes(name));if(!b)return false;b.click();return true;})()");
+    assert.equal(selectedExistingOrganization, true);
+    await requireDom(cdp, "previous owner workspace restored after recovery",
+      "document.querySelector('.real-owner-nav') && !document.querySelector('.identity-auth-card')");
+    marker = responses.length;
+    await button(cdp, "Обзор");
+    await http(marker, "/v1/organizations/" + tenantId + "/workspace-overview", 200);
+    await requireDom(cdp, "previous owner overview restored after recovery",
+      "document.querySelector('[data-component=PageHeader]')?.innerText.includes(" + JSON.stringify(organization) + ") && document.querySelector('.list-items')?.innerText.includes(" + JSON.stringify(location) + ")");
+    const restoredWorkspace = await pool.query(
+      "SELECT o.display_name AS organization,l.display_name AS location,l.time_zone,m.active AS membership_active,r.base_type,r.active AS role_active,a.active AS assignment_active FROM cookie_tenancy.organizations o JOIN cookie_tenancy.locations l ON l.tenant_id=o.id JOIN cookie_identity.memberships m ON m.tenant_id=o.id AND m.identity_id=o.owner_identity_id JOIN cookie_identity.role_assignments a ON a.tenant_id=o.id AND a.identity_id=o.owner_identity_id JOIN cookie_identity.roles r ON r.tenant_id=a.tenant_id AND r.id=a.role_id WHERE o.id=$1::uuid AND o.owner_identity_id=$2::uuid",
+      [tenantId, identityId],
+    );
+    assert.equal(restoredWorkspace.rowCount, 1);
+    assert.deepEqual(restoredWorkspace.rows[0], projection);
+    assert.equal(await evaluate(cdp, "localStorage.length + sessionStorage.length"), 0);
+    assert.deepEqual(errors, [], "Unexpected browser runtime errors after password recovery");
+    assert.deepEqual(external, [], "Unexpected external requests during password recovery");
+    console.log("PASS B-01 email recovery: request -> local mail sink -> /recover link -> new password -> email login -> same PostgreSQL-backed owner Overview.");
   } finally {
     phase = phase + " / cleanup";
     try {
