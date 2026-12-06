@@ -2225,8 +2225,22 @@ async function main() {
     await chooseBranchAndStaff();
     await button(cdp,"Продолжить");
     await fill(cdp,panel+" input[type=date]",date,"change");
+    const slotPath = "/v1/organizations/" + owner.tenantId + "/staging-customer-slots";
+    const beforeCreateSlotResponses = [];
+    cdp.onEvent("Network.responseReceived", ({ requestId, response }) => {
+      if (response.url.startsWith(origin) && new URL(response.url).pathname === slotPath)
+        beforeCreateSlotResponses.push({ requestId, url: response.url, status: response.status });
+    });
+    const readSlotResponse = async (client, reads) => {
+      assert.equal(reads.length, 1, "One fresh ordinary slot search");
+      assert.equal(reads[0].status, 200);
+      const { body, base64Encoded } = await client.send("Network.getResponseBody", { requestId: reads[0].requestId });
+      assert.equal(base64Encoded, false);
+      return JSON.parse(body);
+    };
     await button(cdp,"Найти свободное время");
     await requireDom(cdp,"slots before actual booking","document.querySelector("+JSON.stringify(panel+" .customer-slot-choice")+")");
+    const slotsBeforeCreate = await readSlotResponse(cdp, beforeCreateSlotResponses);
     await evaluate(cdp,"document.querySelector("+JSON.stringify(panel+" .customer-slot-choice")+").click()");
     await button(cdp,"Продолжить");
     await requireDom(cdp,"real write button","Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Записаться'&&!b.disabled)");
@@ -2271,7 +2285,7 @@ async function main() {
     // Booking changes only its UTC minute, not ID, service/staff/location,
     // price snapshot, or customer. All evidence is from live PostgreSQL.
     const beforeMove = await pool.query(
-      "SELECT start_at,price_kopecks_snapshot::text AS price,service_id::text AS service,staff_id::text AS staff,location_id::text AS location FROM cookie_booking.bookings WHERE tenant_id=$1::uuid AND id=$2::uuid",
+      "SELECT start_at,end_at,occupied_until,price_kopecks_snapshot::text AS price,service_id::text AS service,staff_id::text AS staff,location_id::text AS location FROM cookie_booking.bookings WHERE tenant_id=$1::uuid AND id=$2::uuid",
       [owner.tenantId, realBooking.rows[0].id],
     );
     assert.equal(beforeMove.rowCount, 1);
@@ -2308,7 +2322,64 @@ async function main() {
       if (response.url.startsWith(origin)) moveOwnerResponses.push({ path: new URL(response.url).pathname, status: response.status });
     });
     await viewport(moveOwnerCdp, 1280, 800);
-    await loadAndEnterTelegram(moveOwnerCdp, origin, signedProof(botToken, userId), undefined, "business");
+    // Ordinary fresh customer search after confirmed Create, before any move.
+    // Reuse this isolated context sequentially; preserve the original receipt.
+    const freshSlotResponses = [];
+    let freshSlotCreatePosts = 0;
+    moveOwnerCdp.onEvent("Network.responseReceived", ({ requestId, response }) => {
+      if (response.url.startsWith(origin) && new URL(response.url).pathname === slotPath)
+        freshSlotResponses.push({ requestId, url: response.url, status: response.status });
+    });
+    moveOwnerCdp.onEvent("Network.requestWillBeSent", ({ request }) => {
+      if (request.url.startsWith(origin) && request.method === "POST" &&
+        new URL(request.url).pathname.endsWith("/staging-customer-bookings")) freshSlotCreatePosts++;
+    });
+    const freshCustomerScript = await loadAndEnterTelegram(moveOwnerCdp, origin+"?surface=customer-staging", signedProof(botToken, customerUserId), undefined, "customer");
+    await requireDom(moveOwnerCdp, "fresh customer catalog after confirmed Create", serviceChoice);
+    await evaluate(moveOwnerCdp, serviceChoice+".click()");
+    await button(moveOwnerCdp, "Продолжить");
+    for (const label of ["Филиал", "Мастер"]) {
+      const selector = choiceSelector(label);
+      await requireDom(moveOwnerCdp, "fresh search selects "+label,
+        "document.querySelectorAll("+JSON.stringify(selector)+").length===1 && !document.querySelector("+JSON.stringify(selector)+").disabled");
+      await evaluate(moveOwnerCdp, "document.querySelector("+JSON.stringify(selector)+").click()");
+      await requireDom(moveOwnerCdp, "fresh search selected "+label,
+        "document.querySelector("+JSON.stringify(selector+"[aria-pressed=true]")+")");
+    }
+    await button(moveOwnerCdp, "Продолжить");
+    await fill(moveOwnerCdp, panel+" input[type=date]", date, "change");
+    await button(moveOwnerCdp, "Найти свободное время");
+    await requireDom(moveOwnerCdp, "fresh customer slot list after confirmed Create",
+      "document.querySelector("+JSON.stringify(panel+" .customer-slot-choice")+")");
+    const slotsAfterCreate = await readSlotResponse(moveOwnerCdp, freshSlotResponses);
+    const booked = beforeMove.rows[0];
+    const expectedScope = { locationId: booked.location, serviceId: booked.service, staffId: booked.staff, localDate: date };
+    for (const read of [beforeCreateSlotResponses[0], freshSlotResponses[0]])
+      assert.deepEqual(Object.fromEntries(new URL(read.url).searchParams), expectedScope);
+    assert.equal(slotsBeforeCreate.localDate, date);
+    assert.equal(slotsAfterCreate.localDate, date);
+    assert.equal(slotsBeforeCreate.timeZone, BRANCH_ZONE);
+    assert.equal(slotsAfterCreate.timeZone, BRANCH_ZONE);
+    assert.equal(booked.end_at.getTime(), booked.occupied_until.getTime(), "This synthetic offer has zero buffer");
+    assert.equal(slotsBeforeCreate.slots[0].startAt, booked.start_at.toISOString());
+    const expectedFreeSlots = slotsBeforeCreate.slots.filter(slot =>
+      Date.parse(slot.endAt) <= booked.start_at.getTime() || Date.parse(slot.startAt) >= booked.occupied_until.getTime());
+    assert.ok(expectedFreeSlots.length > 0 && expectedFreeSlots.length < slotsBeforeCreate.slots.length);
+    assert.deepEqual(slotsAfterCreate.slots, expectedFreeSlots, "Fresh server slots exclude every overlap, retain every unaffected slot");
+    const expectedLabels = await evaluate(moveOwnerCdp,
+      "("+JSON.stringify(expectedFreeSlots)+").map(s=>new Intl.DateTimeFormat('ru-RU',{timeZone:"+JSON.stringify(BRANCH_ZONE)+",hour:'2-digit',minute:'2-digit',timeZoneName:'shortOffset'}).format(new Date(s.startAt)))");
+    const renderedLabels = await evaluate(moveOwnerCdp,
+      "[...document.querySelectorAll("+JSON.stringify(panel+" .customer-slot-choice")+")].map(b=>b.textContent.trim())");
+    assert.deepEqual(renderedLabels, expectedLabels, "Fresh Chromium choices match server availability");
+    assert.equal(freshSlotCreatePosts, 0, "Availability lookup does not create another Booking");
+    const freshCustomerLogoutStart = moveOwnerResponses.length;
+    await button(moveOwnerCdp, "Выйти");
+    await poll("fresh search customer logout acknowledged", () => moveOwnerResponses.slice(freshCustomerLogoutStart).some(r =>
+      ["/v1/auth/identity/logout", "/v1/auth/logout"].includes(r.path) && r.status === 204));
+    await requireDom(moveOwnerCdp, "fresh search customer logged out", "!document.querySelector("+JSON.stringify(panel)+")");
+    console.log("PASS fresh customer availability after confirmed Create: same resource/date, HTTP 200, all overlapping slots removed, unaffected slots retained in Chromium, no Create POST.");
+
+    await loadAndEnterTelegram(moveOwnerCdp, origin, signedProof(botToken, userId), freshCustomerScript, "business");
     await requireDom(moveOwnerCdp, "separate move owner workspace", "document.querySelector('.real-owner-nav')");
     await button(moveOwnerCdp, "Календарь");
     await requireDom(moveOwnerCdp, "move owner branch selector ready",
