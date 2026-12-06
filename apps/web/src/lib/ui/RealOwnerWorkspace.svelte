@@ -95,12 +95,12 @@
   {/await}
 {:else if screen === "schedule"}
   {#await ownerRouteLoaders.schedule()}
-    <PageHeader title="Расписание" organization={session.organizationName} />
+    <PageHeader title="Рабочий график" organization={session.organizationName} />
     <p class="card" role="status">Загружаем расписание…</p>
   {:then module}
     <svelte:component this={module.default} {session} {reads} onOpenStaff={() => onNavigate("staff")} />
   {:catch}
-    <PageHeader title="Расписание" organization={session.organizationName} />
+    <PageHeader title="Рабочий график" organization={session.organizationName} />
     <section class="card">
       <p role="alert">Не удалось загрузить расписание.</p>
       <Button type="button" variant="outline" onclick={() => window.location.reload()}>Перезагрузить страницу</Button>
