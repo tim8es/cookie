@@ -13,6 +13,7 @@
 
   let anchor = new Date().toISOString().slice(0, 10);
   $: week = projectScheduleWeek(anchor, shifts, zones);
+  $: monday = scheduleMonday(anchor);
   const label = new Intl.DateTimeFormat("ru-RU", {
     timeZone: "UTC", weekday: "short", day: "numeric", month: "short",
   });
@@ -29,12 +30,12 @@
   <div class="week-toolbar">
     <h2>Неделя</h2>
     <div class="week-controls">
-      <ActionButton label="Предыдущая неделя" onclick={() => changeWeek(-1)} disabled={week.days[0] <= "1900-01-07"}>‹</ActionButton>
+      <ActionButton label="Предыдущая неделя" onclick={() => changeWeek(-1)} disabled={monday <= "1900-01-07"}>‹</ActionButton>
       <label class="field">Дата недели
         <Input type="date" value={anchor} min="1900-01-01" max="2099-12-24"
           onchange={(event) => chooseDate(event.currentTarget.value)} />
       </label>
-      <ActionButton label="Следующая неделя" onclick={() => changeWeek(1)} disabled={week.days[0] >= "2099-12-18"}>›</ActionButton>
+      <ActionButton label="Следующая неделя" onclick={() => changeWeek(1)} disabled={monday >= "2099-12-18"}>›</ActionButton>
     </div>
   </div>
   <p class="owner-form-note">Смены из текущей серверной выдачи. Даты — по часовому поясу каждого филиала. Пустая ячейка не означает выходной или свободное время.</p>
