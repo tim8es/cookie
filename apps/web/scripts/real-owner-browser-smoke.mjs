@@ -1483,10 +1483,14 @@ async function main() {
             const t=document.querySelector(${mobileSelector}),d=t?.closest('.week-mobile-day');
             const p=t?.closest('.week-mobile-person'),s=t?.querySelector('summary');
             if(!d||!p||!s||t.open)return false;
-            const h=d.querySelector('h3').getBoundingClientRect(),n=p.querySelector(':scope > strong').getBoundingClientRect();
+            const identity=p.querySelector(':scope > .week-mobile-identity');
+            const name=identity?.querySelector(':scope > strong'),avatar=identity?.querySelector('.rhythm-avatar');
+            if(!identity||!name||!avatar)return false;
+            const h=d.querySelector('h3').getBoundingClientRect(),n=name.getBoundingClientRect();
             const r=t.getBoundingClientRect(),b=s.getBoundingClientRect();
-            return h.right<=n.left+1 && n.right<=r.left+1 && b.height>=44 &&
-              [d,p,t,s].every(e=>e.scrollWidth<=e.clientWidth+1) &&
+            return h.right<=n.left+1 && n.right<=r.left+1 && b.height>=44 && r.height>=72 &&
+              avatar.checkVisibility()===${width>360} && avatar.getAttribute('aria-hidden')==='true' &&
+              [d,p,identity,t,s].every(e=>e.scrollWidth<=e.clientWidth+1) &&
               s.querySelector('.week-short-time')?.textContent.trim()==='10:00–18:00' &&
               s.querySelector('.week-branch')?.textContent.trim()===${JSON.stringify(BRANCH_NAME)} &&
               s.querySelector('small')?.textContent==='Опубликована в тестовом контуре' &&
