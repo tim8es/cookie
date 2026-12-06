@@ -36,8 +36,12 @@ const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const CAPABILITY_STATES = [
-  "within-deadline", "legacy", "no-rule", "deadline-passed",
-  "not-confirmed", "not-permitted",
+  "within-deadline",
+  "legacy",
+  "no-rule",
+  "deadline-passed",
+  "not-confirmed",
+  "not-permitted",
 ] as const;
 export type BookingCapabilityState = (typeof CAPABILITY_STATES)[number];
 export interface BookingCapability {
@@ -45,7 +49,7 @@ export interface BookingCapability {
   reschedule: BookingCapabilityState;
 }
 function capabilityState(value: unknown): value is BookingCapabilityState {
-  return CAPABILITY_STATES.some(state => state === value);
+  return CAPABILITY_STATES.some((state) => state === value);
 }
 
 export async function readBookingCapability(
@@ -60,11 +64,17 @@ export async function readBookingCapability(
   let response: Response;
   try {
     response = await fetcher(
-      "/v1/organizations/" + session.tenantId +
-        "/staging-customer-bookings/" + bookingId + "/capability",
+      "/v1/organizations/" +
+        session.tenantId +
+        "/staging-customer-bookings/" +
+        bookingId +
+        "/capability",
       {
-        method: "GET", credentials: "omit", cache: "no-store",
-        redirect: "error", referrerPolicy: "no-referrer",
+        method: "GET",
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
         headers: { authorization: "Bearer " + session.accessToken },
       },
     );
@@ -73,13 +83,18 @@ export async function readBookingCapability(
   }
   if (response.status === 401 || response.status === 403)
     throw new CustomerHistoryError("unauthorized");
-  if (response.status !== 200)
-    throw new CustomerHistoryError("unavailable");
+  if (response.status !== 200) throw new CustomerHistoryError("unavailable");
   const raw: unknown = await response.json().catch(() => null);
-  if (!raw || typeof raw !== "object" || Array.isArray(raw) ||
-      Object.keys(raw).length !== 2 ||
-      !("cancellation" in raw) || !capabilityState(raw.cancellation) ||
-      !("reschedule" in raw) || !capabilityState(raw.reschedule))
+  if (
+    !raw ||
+    typeof raw !== "object" ||
+    Array.isArray(raw) ||
+    Object.keys(raw).length !== 2 ||
+    !("cancellation" in raw) ||
+    !capabilityState(raw.cancellation) ||
+    !("reschedule" in raw) ||
+    !capabilityState(raw.reschedule)
+  )
     throw new CustomerHistoryError("unavailable");
   if (Date.now() / 1000 >= session.expiresAtUnixSeconds)
     throw new CustomerHistoryError("unauthorized");

@@ -119,11 +119,12 @@ export default defineConfig(({ mode }) => ({
   },
   build: {
     // The server and image copy only dist. Fixture assets cannot share it.
-    outDir: mode === "ui-fixture"
-      ? ".tmp/ui-fixture-dist"
-      : mode === "booking-policy-staging"
-        ? ".tmp/booking-policy-staging-dist"
-        : "dist",
+    outDir:
+      mode === "ui-fixture"
+        ? ".tmp/ui-fixture-dist"
+        : mode === "booking-policy-staging"
+          ? ".tmp/booking-policy-staging-dist"
+          : "dist",
     emptyOutDir: true,
   },
 }));
