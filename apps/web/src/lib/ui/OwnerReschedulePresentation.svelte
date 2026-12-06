@@ -51,15 +51,29 @@
 <div class="owner-reschedule-presentation" bind:clientWidth={presentationWidth}>
   <p class="context">Меняется только дата и время. Мастер, филиал, услуга и исходная стоимость сохранятся.</p>
   <div class="presentation-layout">
-    <section class="summary" aria-label="Сводка переноса">
-      <h4>{detail.serviceName}</h4>
-      <p>{detail.staffName} · {detail.durationMinutes} мин</p>
-      <p class="summary-price">
-        <span>Стоимость записи</span>
-        <strong class="price">{price.format(Number(detail.priceKopecks) / 100)}</strong>
-      </p>
+    <section class="summary" class:compact-summary={collapseSummary} aria-label="Сводка переноса">
+      {#if !collapseSummary}
+        <h4>{detail.serviceName}</h4>
+        <p>{detail.staffName} · {detail.durationMinutes} мин</p>
+        <p class="summary-price">
+          <span>Стоимость записи</span>
+          <strong class="price">{price.format(Number(detail.priceKopecks) / 100)}</strong>
+        </p>
+      {/if}
       <details open={!collapseSummary} class:compact={collapseSummary}>
-        <summary>Детали записи</summary>
+        <summary class:compact-heading={collapseSummary}>
+          {#if collapseSummary}
+            <span class="summary-copy">
+              <strong>{detail.serviceName}</strong>
+              <span class="context">{detail.durationMinutes} мин</span>
+            </span>
+            <strong class="price">{price.format(Number(detail.priceKopecks) / 100)}</strong>
+            <span class="summary-chevron" aria-hidden="true"></span>
+          {:else}
+            Детали записи
+          {/if}
+        </summary>
+        {#if collapseSummary}<p class="context">Мастер: {detail.staffName}</p>{/if}
         <dl>
           <dt>Прежнее время</dt><dd>{fullClock.format(new Date(detail.startAt))} — {fullClock.format(new Date(detail.endAt))}</dd>
           <dt>Новое время</dt>
@@ -136,6 +150,7 @@
   .owner-reschedule-presentation { container: owner-reschedule / inline-size; display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
   .presentation-layout, .date-panel, .time-panel, .time-group, .summary { display: grid; gap: 10px; min-width: 0; align-content: start; }
   .date-panel, .summary { border: 1px solid var(--border); border-radius: var(--cookie-radius-panel); padding: 12px; background: var(--card); }
+  .summary.compact-summary { padding-block: 5px; }
   .month-heading { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 4px; text-align: center; }
   .month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
   .date-calendar { display: grid; gap: 10px; }
@@ -165,6 +180,19 @@
   .summary details > summary { cursor: pointer; min-height: 44px; align-content: center; font-size: 13px; }
   .summary details:not(.compact) > summary { display: none; }
   .summary details > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .summary details > summary.compact-heading {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .75fr) 10px;
+    align-items: center; gap: 6px; list-style: none;
+  }
+  .compact-heading::-webkit-details-marker { display: none; }
+  .summary-copy { display: grid; min-width: 0; gap: 2px; font-size: 14px; line-height: 1.3; }
+  .summary-copy > strong { font-weight: 650; }
+  .compact-heading .price { min-width: 0; font-size: 16px; line-height: 1.2; text-align: end; }
+  .summary-chevron {
+    width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+    justify-self: center; transform: rotate(45deg);
+  }
+  details[open] .summary-chevron { transform: rotate(225deg); }
   .summary details > dl { margin-top: 6px; }
   .summary details > .context { margin-top: 6px; }
   @container owner-reschedule (max-width: 559px) {
