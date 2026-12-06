@@ -116,4 +116,24 @@ assert.doesNotMatch(
   "The visible demo footer cannot reintroduce the former Cookie product name",
 );
 
+// RC9.4 B-01 header must be scoped to anonymous business identity entry only.
+const identityGate = read("lib/ui/IdentityAuthGate.svelte");
+assert.match(
+  identityGate,
+  /class:identity-auth-owner-entry=\{!customerSurface && !identitySession && !signingOut && role !== "customer" && \(/,
+  "The RC9.4 header scope must exclude customer surfaces/roles and authenticated B-02 flows",
+);
+const firstRunStyles = read("styles/first-run.css");
+assert.ok(
+  firstRunStyles.includes(".main-area:has(> .content > .identity-auth-page.identity-auth-owner-entry) > .onboarding-header"),
+  "The RC9.4 header styles must require the anonymous owner B-01 marker",
+);
+assert.ok(
+  firstRunStyles.includes("max-width: 1280px") &&
+  firstRunStyles.includes("padding: 20px 32px") &&
+  firstRunStyles.includes("padding: 15px 16px") &&
+  firstRunStyles.includes("padding: 12px"),
+  "The RC9.4 header must preserve the approved desktop and mobile geometry",
+);
+
 console.log("PASS kuki UI file structure and platform brand: semantic tokens, ordered styles and presentational screens");

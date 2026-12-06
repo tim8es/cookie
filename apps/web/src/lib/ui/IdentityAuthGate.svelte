@@ -741,6 +741,7 @@
 
 <section bind:this={authRoot} class="identity-auth-page"
   class:identity-auth-entry={!identitySession && !signingOut && (page === "choose-role" || page === "login" || page === "register" || page === "email-sent" || page === "registration-complete" || page === "recovery-request" || page === "recovery-complete")}
+  class:identity-auth-owner-entry={!customerSurface && !identitySession && !signingOut && role !== "customer" && (page === "choose-role" || page === "login" || page === "register" || page === "email-sent" || page === "registration-complete" || page === "recovery-request" || page === "recovery-complete")}
   aria-labelledby="identity-auth-title">
   {#if !identitySession && !signingOut && (page === "choose-role" || page === "login" || page === "register" || page === "email-sent" || page === "registration-complete" || page === "recovery-request" || page === "recovery-complete")}
     <aside class="identity-auth-story">
