@@ -147,15 +147,15 @@ async function main() {
             document.querySelectorAll('.day-inspector .inspector-row').length===3 &&
             !document.querySelector('dialog[open]')`);
         }
-        const metadata = await evaluate(cdp, `(async()=>{
+        const measure = anchor => evaluate(cdp, `(async()=>{
           window.scrollTo(0,0);
           await document.fonts.ready;
           const panel = ${scene.dayVisits} ? document.querySelector(".day-inspector .inspector-section") : null;
-          if (panel && innerWidth===375) {
-            panel.scrollIntoView({block:"start",inline:"nearest",behavior:"instant"});
-            window.scrollBy(0,-80);
-          }
           await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+          if(panel && ${JSON.stringify(anchor)}!==null){
+            window.scrollTo({top:scrollY+panel.getBoundingClientRect().top-${JSON.stringify(anchor)},left:0,behavior:"instant"});
+            await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+          }
           const box=node=>{const {left,top,right,bottom,width,height}=node.getBoundingClientRect();return {left,top,right,bottom,width,height}};
           const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),panelScroll:panel.scrollTop,
             rows:[...panel.querySelectorAll(".inspector-row")].map(row=>({
@@ -170,12 +170,32 @@ async function main() {
             fontFamily:getComputedStyle(document.body).fontFamily,
             scrollWidth:document.documentElement.scrollWidth};
         })()`);
+        // The original mobile page ends before an 80px anchor is reachable.
+        // Preserve its genuine top viewport, then align both implementations
+        // at attainable panel-top coordinates measured in the previous CI.
+        const anchor = width===375 ? 335 : 200;
+        let topOfPage;
+        if(scene.dayVisits){
+          const top=await measure(null);
+          assert.equal(top.dayGeometry.scrollY,0);
+          assert.equal(top.dayGeometry.scrollX,0);
+          const shot=await cdp.send("Page.captureScreenshot",{format:"png",fromSurface:true,captureBeyondViewport:false});
+          const bytes=Buffer.from(shot.data,"base64");
+          assert.ok(bytes.length>1500);
+          assert.equal(bytes.readUInt32BE(16),width);
+          assert.equal(bytes.readUInt32BE(20),height);
+          const file=scene.key+"-"+width+"-top.png";
+          await writeFile(join(output,file),bytes,{flag:"wx"});
+          topOfPage={file,scrollAnchor:"page-start",dayGeometry:top.dayGeometry,referenceSha256:digest(bytes)};
+        }
+        const metadata=await measure(scene.dayVisits?anchor:null);
         assert.equal(metadata.width, width);
         assert.equal(metadata.height, height);
         assert.equal(metadata.dpr, 1);
         if(scene.dayVisits){
           const g=metadata.dayGeometry;
           assert.ok(g&&g.panel.width>0&&g.panel.height>0&&g.panelScroll===0&&Math.abs(g.scrollX)<=1);
+          assert.ok(Math.abs(g.panel.top-anchor)<=2,"B-04 reference panel anchor not reached: "+JSON.stringify(g));
           assert.deepEqual(g.rows.map(({time,customer,service})=>({time,customer,service})),
             dayFixture.visits.map(({time,customer,service})=>({time,customer,service})));
           assert.ok(g.rows.every(r=>r.visible&&r.bounds.width>0&&r.bounds.height>0&&r.bounds.top>=-1&&r.bounds.bottom<=height+1),
@@ -193,7 +213,7 @@ async function main() {
           route: scene.route, file, ...metadata, referenceSha256: digest(png),
           actualCandidate: scene.actualCandidate, dataMatch: "NOT VERIFIED", approval: "NOT REVIEWED",
           comparison: "NOT RUN",
-          ...(scene.dayVisits ? {dayFixture,scrollAnchor:width===375?"visit-panel-start-with-80px-inset":"page-start",
+          ...(scene.dayVisits ? {dayFixture,scrollAnchor:"visit-panel-top",anchorTargetPx:anchor,anchorActualPx:metadata.dayGeometry.panel.top,topOfPage,
             comparability:"PANEL STRUCTURE ONLY",pixelAcceptance:"BLOCKED",
             comparisonReason:"Same confirmed visit times and services; original displays customer labels, runtime displays staff and status; other controls and fonts differ."} : {}) });
       }
