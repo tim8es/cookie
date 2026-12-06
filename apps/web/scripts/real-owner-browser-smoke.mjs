@@ -615,6 +615,7 @@ async function main() {
   const onboardingUserId = userId + 2_000_000_000;
   let browserData;
   let api, chrome, cdp;
+  let moveOwnerBrowser, moveOwnerCdp;
   const errors = [], external = [], responses = [];
   let customerCreateRequests = 0;
   try {
@@ -2089,6 +2090,62 @@ async function main() {
     assert.equal(beforeMove.rowCount, 1);
     const moveAt = date + "T10:00:00.000Z";
     assert.notEqual(beforeMove.rows[0].start_at.toISOString(), moveAt);
+
+    // Keep the client document/receipt intact while a separate owner session
+    // observes this exact Booking before and after the customer move.
+    const browserVersion = JSON.parse((await getLocal(
+      "http://127.0.0.1:" + started.handle.port + "/json/version",
+    )).text);
+    moveOwnerBrowser = createClient(browserVersion.webSocketDebuggerUrl);
+    await moveOwnerBrowser.ready;
+    const { browserContextId: moveOwnerContext } = await moveOwnerBrowser.send(
+      "Target.createBrowserContext", { disposeOnDetach: true });
+    const { targetId: moveOwnerTargetId } = await moveOwnerBrowser.send(
+      "Target.createTarget", { url: "about:blank", browserContextId: moveOwnerContext });
+    const moveOwnerTarget = await poll("isolated move owner target", async () => {
+      const response = await getLocal("http://127.0.0.1:" + started.handle.port + "/json/list");
+      return JSON.parse(response.text).find(page => page.id === moveOwnerTargetId && page.webSocketDebuggerUrl);
+    });
+    moveOwnerCdp = createClient(moveOwnerTarget.webSocketDebuggerUrl);
+    await moveOwnerCdp.ready;
+    await moveOwnerCdp.send("Page.enable");
+    await moveOwnerCdp.send("Runtime.enable");
+    await moveOwnerCdp.send("Network.enable");
+    await moveOwnerCdp.send("Network.setBlockedURLs", { urls: ["https://*"] });
+    moveOwnerCdp.onEvent("Runtime.exceptionThrown", () => errors.push("uncaught move owner exception"));
+    moveOwnerCdp.onEvent("Network.requestWillBeSent", ({ request }) => {
+      if (/^https?:/.test(request.url) && !request.url.startsWith(origin)) external.push("external request blocked");
+    });
+    const moveOwnerResponses = [];
+    moveOwnerCdp.onEvent("Network.responseReceived", ({ response }) => {
+      if (response.url.startsWith(origin)) moveOwnerResponses.push({ path: new URL(response.url).pathname, status: response.status });
+    });
+    await viewport(moveOwnerCdp, 1280, 800);
+    await loadAndEnterTelegram(moveOwnerCdp, origin, signedProof(botToken, userId), undefined, "business");
+    await requireDom(moveOwnerCdp, "separate move owner workspace", "document.querySelector('.real-owner-nav')");
+    await button(moveOwnerCdp, "Календарь");
+    await requireDom(moveOwnerCdp, "move owner branch selector ready",
+      "document.querySelector('.owner-calendar select')?.options.length===2 && !document.querySelector('.owner-calendar select')?.disabled");
+    await fill(moveOwnerCdp, ".owner-calendar select", locationId, "change");
+    await requireDom(moveOwnerCdp, "move owner branch selected",
+      "document.querySelector('.owner-calendar select')?.value==="+JSON.stringify(locationId)+" && !document.querySelector('.owner-calendar input[type=date]')?.disabled");
+    await fill(moveOwnerCdp, ".owner-calendar input[type=date]", date, "change");
+    const moveOwnerRow = '[aria-label="Записи за выбранный период"] .owner-booking-detail[data-booking-id=' + JSON.stringify(realBooking.rows[0].id) + ']';
+    const moveOwnerShowsStart = value => `(() => {
+      const matches = document.querySelectorAll(${JSON.stringify(moveOwnerRow)});
+      const row = matches[0]?.closest('.schedule-summary');
+      const intervals = [...(row?.querySelectorAll(':scope > div > p') ?? [])]
+        .map(p => p.textContent.trim()).filter(text => text.includes(' — '));
+      const expected = new Intl.DateTimeFormat('ru-RU', {
+        timeZone: ${JSON.stringify(BRANCH_ZONE)}, dateStyle: 'short', timeStyle: 'short',
+      }).format(new Date(${JSON.stringify(new Date(value).toISOString())}));
+      return matches.length === 1 && row?.querySelector('.status-pill')?.textContent.trim() === 'Подтверждена' &&
+        intervals.length === 1 && intervals[0].split(' — ')[0] === expected;
+    })()`;
+    await requireDom(moveOwnerCdp, "owner sees exact Booking before client move",
+      moveOwnerShowsStart(beforeMove.rows[0].start_at));
+    await cdp.send("Page.bringToFront");
+
     await requireDom(cdp,"customer visit starts collapsed","document.querySelector('.customer-history button[aria-expanded=false]') && ![...document.querySelectorAll('.customer-history button')].some(b=>b.textContent.trim()==='Перенести запись')");
     const historyBeforeOpen = responses.filter(r=>r.path.endsWith("/staging-customer-history")).length;
     await button(cdp,"Открыть запись");
@@ -2212,6 +2269,23 @@ async function main() {
       await checkLabeledControls(cdp,"confirmed client move "+width+"px");
     }
     console.log("PASS real customer browser time-only move: unchanged Booking ID, price, service, staff and location, one audit/receipt/outbox.");
+    await requireDom(moveOwnerCdp, "owner calendar refresh available",
+      "[...document.querySelectorAll('[data-component=PageHeader] button')].some(b=>b.textContent.trim()==='Обновить'&&!b.disabled)");
+    const moveOwnerRefreshStart = moveOwnerResponses.length;
+    await button(moveOwnerCdp, "Обновить");
+    await poll("fresh owner calendar HTTP 200 after customer move", () =>
+      moveOwnerResponses.slice(moveOwnerRefreshStart).some(r => r.status === 200 &&
+        r.path === "/v1/organizations/" + owner.tenantId + "/owner-calendar"));
+    await requireDom(moveOwnerCdp, "same Confirmed Booking shows moved branch-local start",
+      moveOwnerShowsStart(afterMove.rows[0].start_at));
+    assert.equal(await evaluate(moveOwnerCdp, moveOwnerShowsStart(beforeMove.rows[0].start_at)), false);
+    moveOwnerCdp.close();
+    moveOwnerCdp = undefined;
+    await moveOwnerBrowser.send("Target.disposeBrowserContext", { browserContextId: moveOwnerContext });
+    moveOwnerBrowser.close();
+    moveOwnerBrowser = undefined;
+    await cdp.send("Page.bringToFront");
+    console.log("PASS customer move reflected in owner's refreshed calendar: same Booking ID, new branch-local start, Confirmed.");
     await requireDom(cdp,"real cancel action","Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Отменить запись'&&!b.disabled)");
     await button(cdp,"Отменить запись");
     await button(cdp,"Подтвердить отмену");
@@ -3008,6 +3082,8 @@ async function main() {
     await writeRealVisualManifest(cdp);
     console.log("PASS integrated real owner/customer browser: direct owner routes and history navigation, fresh protected reads and fail-closed revocation, Overview + Location + Service create/edit + Staff + ShiftPlan, staging activation/publication, real client catalog and opt-in Booking, PostgreSQL restart persistence, logout and 4 viewports.");
   } finally {
+    if (moveOwnerCdp) moveOwnerCdp.close();
+    if (moveOwnerBrowser) moveOwnerBrowser.close();
     if (cdp) cdp.close();
     try {
       await stopBrowser(chrome);
