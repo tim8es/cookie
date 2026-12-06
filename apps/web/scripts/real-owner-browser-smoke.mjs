@@ -304,7 +304,23 @@ async function captureRealVisual(cdp, key) {
           await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
         }
         const box=node=>{const {left,top,right,bottom,width,height}=node.getBoundingClientRect();return {left,top,right,bottom,width,height}};
-        const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),
+        const nav=document.querySelector(".verified-owner-shell .mobile-nav");
+        const navTop=nav?.getClientRects().length ? box(nav).top : innerHeight;
+        const wordsFit=node=>{
+          if(!node)return false;
+          const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);
+          for(let text=walker.nextNode();text;text=walker.nextNode()){
+            for(const match of text.data.matchAll(/[^\\s]+/g)){
+              const range=document.createRange();
+              range.setStart(text,match.index);
+              range.setEnd(text,match.index+match[0].length);
+              const rects=[...range.getClientRects()];
+              if(!rects.length||rects.some(r=>Math.abs(r.top-rects[0].top)>1))return false;
+            }
+          }
+          return node.scrollWidth<=node.clientWidth+1 || getComputedStyle(node).display==="inline";
+        };
+        const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),navTop,
           panelScroll:panel.querySelector(".day-visits-scroll")?.scrollTop??0,
           rows:[...panel.querySelectorAll(".day-visits-list [data-component=VisitRow]")].map(row=>({
             time:row.querySelector(".rhythm-trailing")?.textContent.trim(),
@@ -312,6 +328,12 @@ async function captureRealVisual(cdp, key) {
             staff:row.querySelector(".rhythm-copy small")?.textContent.trim(),
             status:row.querySelector(".rhythm-copy small:last-child")?.textContent.trim(),
             bounds:box(row),visible:row.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}),
+            nativeAction:row.matches("button[type=button]:not(:disabled)")&&row.tabIndex===0&&
+              !row.querySelector("button,a,input,select,textarea,[tabindex],[contenteditable]")&&
+              row.getAttribute("aria-label")?.startsWith("Открыть запись: "),
+            separators:[row,row.parentElement].filter(node=>parseFloat(getComputedStyle(node).borderBottomWidth)>0&&getComputedStyle(node).borderBottomStyle!=="none").length,
+            wordsFit:[...row.querySelectorAll(".rhythm-trailing,.rhythm-copy strong,.rhythm-copy small")].every(wordsFit),
+            hit:(()=>{const b=box(row);return [b.top+3,(b.top+b.bottom)/2,b.bottom-3].every(y=>row.contains(document.elementFromPoint((b.left+b.right)/2,y)))})(),
           }))} : undefined;
         return {width:innerWidth,height:innerHeight,dpr:devicePixelRatio,dayGeometry,
           locale:navigator.language,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -347,6 +369,9 @@ async function captureRealVisual(cdp, key) {
           dayFixture.visits.map(({time,service,staff})=>({time,service,staff,status:"Подтверждена"})));
         assert.ok(g.rows.every(r=>r.visible&&r.bounds.width>0&&r.bounds.height>0&&r.bounds.top>=-1&&r.bounds.bottom<=height+1),
           "B-04 runtime visits must be in viewport: "+JSON.stringify(g));
+        assert.ok(g.rows.every(r=>r.nativeAction&&r.separators===1&&r.wordsFit&&r.hit&&
+          r.bounds.height>=44&&r.bounds.bottom<=g.navTop+0.5),
+          "B-04 compact row must be a single reachable action, with intact words and no navigation overlap: "+JSON.stringify(g));
         console.log("B04_DAY_GEOMETRY "+JSON.stringify({width,geometry:g}));
       }
       if (key === "B-06-service-directory" && width === 320) {
@@ -546,6 +571,50 @@ async function captureB04DayFixture(cdp,pool,owner){
       document.querySelector(".day-visits-head span")?.textContent.trim()==="3" &&
       ${JSON.stringify(rows.map(row=>row.bookingId))}.every(id=>!!document.querySelector('.owner-calendar-group [data-booking-id="'+id+'"]'))`);
     await captureRealVisual(cdp,"B-04-day-visits");
+    // Use the existing authorized detail route; exercise pointer, Enter and
+    // Space on different persisted rows. No synthetic click handler or mutation.
+    const detailGets=new Map(rows.map(row=>[row.bookingId,0]));
+    cdp.onEvent("Network.requestWillBeSent",({request})=>{
+      if(request.method!=="GET")return;
+      const prefix="/v1/organizations/"+tenant+"/owner-calendar/";
+      const path=new URL(request.url).pathname;
+      const id=path.startsWith(prefix)?path.slice(prefix.length):"";
+      if(detailGets.has(id))detailGets.set(id,detailGets.get(id)+1);
+    });
+    for(const [index,mode,width,height] of [[0,"Enter",1366,900],[1,"pointer",1366,900],[2,"Space",375,812]]){
+      await viewport(cdp,width,height);
+      const target=".day-visits-list button[data-component=VisitRow]";
+      const hit=await evaluate(cdp,`(async()=>{
+        const row=document.querySelectorAll(${JSON.stringify(target)})[${index}];
+        if(!row)return null;
+        row.scrollIntoView({block:"center",behavior:"instant"});
+        row.focus({preventScroll:true});
+        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        const b=row.getBoundingClientRect(),x=(b.left+b.right)/2,y=(b.top+b.bottom)/2;
+        return {x,y,focused:document.activeElement===row,hit:row.contains(document.elementFromPoint(x,y))};
+      })()`);
+      assert.ok(hit?.focused&&hit.hit,"B-04 row action is not reachable");
+      const id=rows[index].bookingId,before=detailGets.get(id);
+      console.log("B04_ROW_ACTION start "+mode+" "+rows[index].time+" "+width+"px");
+      if(mode==="pointer"){
+        await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x:hit.x,y:hit.y});
+        await cdp.send("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x:hit.x,y:hit.y});
+      }else{
+        const enter=mode==="Enter",key=enter?"Enter":" ",code=mode,windowsVirtualKeyCode=enter?13:32;
+        const text=enter?"\r":" ";
+        await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key,code,windowsVirtualKeyCode,text,unmodifiedText:text});
+        await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key,code,windowsVirtualKeyCode});
+      }
+      await requireDom(cdp,"B-04 "+mode+" opens the corresponding protected visit",
+        `document.querySelector("dialog.owner-visit-shell[open] .owner-visit-fields")?.innerText.includes(${JSON.stringify(id)})`);
+      assert.equal(detailGets.get(id),before+1,"B-04 "+mode+" must issue exactly one protected detail GET");
+      console.log("B04_ROW_ACTION opened "+mode+" "+rows[index].time+" "+width+"px");
+      await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+      await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+      await requireDom(cdp,"B-04 visit sheet closed","!document.querySelector('dialog[open]')");
+      assert.equal(detailGets.get(id),before+1,"Closing B-04 details must not reload them");
+    }
+    console.log("PASS B-04 inspector pointer, Enter and Space open exact persisted visits");
   } finally {
     await runSqlTransaction(pool,async client=>{
       for(const row of rows){
