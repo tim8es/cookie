@@ -274,7 +274,7 @@ jobs:
           }
 
           async function health(origin) {
-            for (const path of ["/health/live", "/health/ready"]) {
+            for (const [path, expected] of [["/health/live", "ok"], ["/health/ready", "ready"]]) {
               const response = await fetch(origin + path, {
                 signal: AbortSignal.timeout(5000),
                 redirect: "error",
@@ -344,8 +344,10 @@ jobs:
             const origin1 = await start();
             const state1 = state();
 
+            phase = 'cold loopback health';
             await health(origin1);
 
+            phase = 'verify fresh database starts without bookings';
             assert.deepEqual(await snapshot(state1), []);
 
             phase = "seed catalog through authorized HTTP";
