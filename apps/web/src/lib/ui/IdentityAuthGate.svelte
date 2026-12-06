@@ -920,23 +920,31 @@
       <p>{notice}</p>
       <Button variant="outline" disabled={busy} onclick={() => setPage("login")}>Перейти ко входу</Button>
     {:else}
-      <h1 id="identity-auth-title" tabindex="-1">{page === "register" ? "Создать учётную запись" : role === "customer" ? "Вход клиента" : "Вход в kuki"}</h1>
+      <div class="identity-auth-form-title">
+        <h1 id="identity-auth-title" tabindex="-1">{page === "register" ? "Создать учётную запись" : role === "customer" ? "Вход клиента" : "Вход в kuki"}</h1>
+        <p>{page === "register" ? "Для начала нужен один аккаунт." : "Используйте один из доступных способов входа."}</p>
+      </div>
       {#if methodsLoading}
         <p role="status">Проверяем доступные способы входа…</p>
       {:else if methods}
         {#if methods.email}
           <form class="identity-auth-fields" onsubmit={(event) => { event.preventDefault(); page === "register" ? void submitRegistrationRequest() : void submitEmailLogin(); }}>
-            <Label for="identity-email">Email</Label>
-            <Input id="identity-email" type="email" autocomplete="email" bind:value={email} maxlength={254} disabled={busy} required />
+            <div class="identity-auth-field">
+              <Label for="identity-email">Email</Label>
+              <Input id="identity-email" type="email" autocomplete="email" bind:value={email} maxlength={254} disabled={busy} required />
+            </div>
             {#if page === "login"}
-              <Label for="identity-password">Пароль</Label>
-              <Input id="identity-password" type="password" autocomplete="current-password" bind:value={password} maxlength={1024} disabled={busy} required />
+              <div class="identity-auth-field">
+                <Label for="identity-password">Пароль</Label>
+                <Input id="identity-password" type="password" autocomplete="current-password" bind:value={password} maxlength={1024} disabled={busy} required />
+              </div>
             {/if}
             <Button type="submit" disabled={busy}>{busy ? "Подождите…" : page === "register" ? "Отправить письмо для регистрации" : "Войти по email"}</Button>
           </form>
         {/if}
         {#if telegramTransport}
-          <Button variant="outline" disabled={busy} onclick={() => {
+          {#if methods.email}<div class="identity-auth-separator">или</div>{/if}
+          <Button class="identity-auth-provider-action" variant="outline" disabled={busy} onclick={() => {
             const intent = page === "register" ? "register" : "login";
             void (telegramTransport === "mini-app" ? telegramLogin(intent) : telegramWebLogin(intent));
           }}>{page === "register" ? "Зарегистрироваться через Telegram" : "Войти через Telegram"}</Button>
@@ -946,13 +954,15 @@
           <p role="alert">На сервере не включён ни один способ входа.</p>
         {/if}
       {/if}
-      {#if page === "register"}
-        <Button variant="ghost" disabled={busy} onclick={() => setPage("login")}>Уже есть учётная запись? Войти</Button>
-      {:else}
-        <Button variant="ghost" disabled={busy} onclick={beginRegistration}>Создать учётную запись</Button>
-        {#if methods?.email}<Button variant="ghost" disabled={busy} onclick={() => setPage("recovery-request")}>Забыли пароль?</Button>{/if}
-      {/if}
-      {#if !customerSurface}<Button variant="ghost" disabled={busy} onclick={resetRole}>Назад к выбору сценария</Button>{/if}
+      <div class="identity-auth-formlinks">
+        {#if page === "register"}
+          <Button variant="ghost" disabled={busy} onclick={() => setPage("login")}>Уже есть учётная запись? Войти</Button>
+        {:else}
+          <Button variant="ghost" disabled={busy} onclick={beginRegistration}>Создать учётную запись</Button>
+          {#if methods?.email}<Button variant="ghost" disabled={busy} onclick={() => setPage("recovery-request")}>Забыли пароль?</Button>{/if}
+        {/if}
+      </div>
+      {#if !customerSurface}<Button class="identity-auth-back-action" variant="ghost" disabled={busy} onclick={resetRole}>Назад к выбору сценария</Button>{/if}
     {/if}
 
     {#if error}<p class="identity-auth-error" role="alert">{error}</p>{/if}
