@@ -1131,10 +1131,22 @@ async function main() {
     await button(cdp, "Сбросить поиск");
     await requireDom(cdp, "location search reset", "document.querySelector('.location-directory input').value==='' && document.querySelector('.list-items')?.innerText.includes('Synthetic Central') && document.querySelector('.list-items')?.innerText.includes("+JSON.stringify(BRANCH_NAME)+")");
     assert.equal(responses.filter(r=>r.path.endsWith("/locations")).length,locationsBeforeFilter,"Location filtering must not request new data");
-    for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+    for (const [width,height] of visualWidths) {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"RC9.4 location directory "+width+"px");
       await checkLabeledControls(cdp,"RC9.4 location directory "+width+"px");
+      const layout=await evaluate(cdp,`(()=>{
+        const list=document.querySelector(".location-list");
+        const editor=document.querySelector(".location-editor");
+        const rows=[...list.querySelectorAll("[data-component=RecordRow]")];
+        const a=list.getBoundingClientRect(),b=editor.getBoundingClientRect();
+        return {listFirst:a.bottom<=b.top+1,aligned:Math.abs(a.left-b.left)<=1&&Math.abs(a.width-b.width)<=1,
+          rows:rows.length,icons:rows.every(row=>row.querySelector(".location-pin svg[aria-hidden=true]")),
+          labels:rows.every(row=>row.querySelector(".rhythm-copy strong")?.textContent.trim()&&row.querySelector(".rhythm-copy small")?.textContent.trim()),
+          fits:rows.every(row=>row.scrollWidth<=row.clientWidth+1)};
+      })()`);
+      assert.ok(layout.listFirst&&layout.aligned&&layout.rows===2&&layout.icons&&layout.labels&&layout.fits,
+        "Location directory composition failed at "+width+": "+JSON.stringify(layout));
     }
     await viewport(cdp,375,812);
     await captureRealVisual(cdp,"B-09-location-directory");
