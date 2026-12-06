@@ -209,3 +209,101 @@
     overflow-wrap: anywhere;
   }
 }
+
+/* RC9.4 auth-layout / auth-story: anonymous entry only. */
+.real-owner-shell:not(.verified-owner-shell) .content:has(> .identity-auth-entry) {
+  max-width: none;
+  padding: 0;
+}
+
+.identity-auth-entry {
+  width: 100%;
+  max-width: 1040px;
+  margin: 28px auto 64px;
+  padding: 0 24px;
+  display: grid;
+  grid-template-columns: minmax(0, .82fr) minmax(0, 1fr);
+  gap: 40px;
+  align-items: start;
+}
+
+.identity-auth-entry .identity-auth-story {
+  background: var(--cookie-hero);
+  color: #fff;
+  min-height: 470px;
+  padding: 38px;
+  border-radius: 10px;
+  position: sticky;
+  top: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.identity-auth-story h2 {
+  margin: 0;
+  font: 400 43px/1.08 Georgia, serif;
+  letter-spacing: -.045em;
+  max-width: 16ch;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.identity-auth-story p {
+  color: #e4d7e8;
+  margin: 16px 0 0;
+  line-height: 1.65;
+}
+
+.identity-auth-story-note {
+  font-size: 13px;
+  color: #dfd2e3;
+  border-top: 1px solid #ffffff35;
+  padding-top: 20px;
+}
+
+.identity-auth-entry .identity-auth-card {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 30px 0;
+  gap: 20px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.identity-auth-entry .identity-auth-card h1 {
+  font-family: var(--cookie-font-ui);
+  font-size: clamp(25px, 4vw, 34px);
+  font-weight: 650;
+  line-height: 1.13;
+  letter-spacing: -.04em;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 850px) {
+  .identity-auth-entry { gap: 25px; }
+  .identity-auth-entry .identity-auth-story { padding: 25px; }
+  .identity-auth-story h2 { font-size: 38px; }
+}
+
+@media (max-width: 760px) {
+  .identity-auth-entry .identity-auth-card { padding: 18px; }
+}
+
+@media (max-width: 700px) {
+  .identity-auth-entry {
+    display: block;
+    padding: 0 16px;
+    margin: 12px auto 28px;
+  }
+
+  .identity-auth-entry .identity-auth-story { display: none; }
+  .identity-auth-entry .identity-auth-card { gap: 18px; }
+}
+
+@media (max-width: 360px) {
+  .identity-auth-entry .identity-auth-card { padding: 16px; }
+}
