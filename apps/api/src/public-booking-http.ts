@@ -65,7 +65,10 @@ export async function resolvePublicBookingCatalog(
   enabled: boolean,
   transaction: <T>(work: (client: PoolClient) => Promise<T>) => Promise<T>,
   publicationId: string,
-) {
+): Promise<{
+  tenantId: string;
+  catalog: NonNullable<Awaited<ReturnType<typeof readPublishedBookingCatalog>>>;
+} | null> {
   if (!enabled || !UUID.test(publicationId)) return null;
   return transaction(async (client) => {
     const scope = await readPublishedBookingScope(client, publicationId);
