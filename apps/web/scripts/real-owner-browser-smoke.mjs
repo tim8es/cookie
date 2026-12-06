@@ -595,17 +595,20 @@ async function captureB04DayFixture(cdp,pool,owner){
       })()`);
       assert.ok(hit?.focused&&hit.hit,"B-04 row action is not reachable");
       const id=rows[index].bookingId,before=detailGets.get(id);
+      console.log("B04_ROW_ACTION start "+mode+" "+rows[index].time+" "+width+"px");
       if(mode==="pointer"){
         await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x:hit.x,y:hit.y});
         await cdp.send("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x:hit.x,y:hit.y});
       }else{
         const enter=mode==="Enter",key=enter?"Enter":" ",code=mode,windowsVirtualKeyCode=enter?13:32;
-        await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key,code,windowsVirtualKeyCode,text:enter?"\\r":" "});
+        const text=enter?"\r":" ";
+        await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key,code,windowsVirtualKeyCode,text,unmodifiedText:text});
         await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key,code,windowsVirtualKeyCode});
       }
-      await requireDom(cdp,"B-04 row opens the corresponding protected visit",
+      await requireDom(cdp,"B-04 "+mode+" opens the corresponding protected visit",
         `document.querySelector("dialog.owner-visit-shell[open] .owner-visit-fields")?.innerText.includes(${JSON.stringify(id)})`);
-      assert.equal(detailGets.get(id),before+1,"B-04 action must issue exactly one protected detail GET");
+      assert.equal(detailGets.get(id),before+1,"B-04 "+mode+" must issue exactly one protected detail GET");
+      console.log("B04_ROW_ACTION opened "+mode+" "+rows[index].time+" "+width+"px");
       await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
       await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
       await requireDom(cdp,"B-04 visit sheet closed","!document.querySelector('dialog[open]')");
