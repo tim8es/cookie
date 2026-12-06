@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import ActionButton from "../components/rhythm/ActionButton.svelte";
+  import Avatar from "../components/rhythm/Avatar.svelte";
   import { Input } from "../components/ui/input/index.js";
   import { projectScheduleWeek, scheduleMonday, shiftCivilDate, type ScheduleShift } from "../schedule-week";
   import { validPreviewDate } from "../slot-preview-validation";
@@ -112,8 +113,12 @@
           <h3><span>{Number(date.slice(-2))}</span><small>{mobileDayLabel.format(new Date(date + "T00:00:00Z"))}</small></h3>
           <div class="week-mobile-rows">
             {#each week.rows.filter(row => row.cells[index]?.shifts.length) as row (row.staffId)}
+              {@const staffName = names.get(row.staffId) ?? "Мастер"}
               <div class="week-mobile-person">
-                <strong>{names.get(row.staffId) ?? "Мастер"}</strong>
+                <div class="week-mobile-identity">
+                  <Avatar initials={staffName.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0] ?? "").join("").toUpperCase()} />
+                  <strong>{staffName}</strong>
+                </div>
                 <div class="week-mobile-shifts">
                   {#each row.cells[index]?.shifts ?? [] as shift (shift.shiftId + ":" + shift.active)}
                     <details class="week-tile" class:published={shift.active} data-week-state={shift.active ? "published" : "draft"}>
@@ -210,16 +215,34 @@
     font-variant-numeric: tabular-nums;
   }
   .week-mobile-day h3 small { display: block; font-size: 12px; color: var(--rhythm-muted); overflow-wrap: anywhere; }
-  .week-mobile-rows, .week-mobile-shifts { display: grid; gap: 6px; min-width: 0; }
+  .week-mobile-rows { display: grid; gap: 0; min-width: 0; }
+  .week-mobile-shifts { display: grid; gap: 6px; min-width: 0; }
+  .week-mobile-rows > p { margin: 0; padding: 12px; }
   .week-mobile-person {
-    grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr);
-    min-width: 0; margin: 0; align-items: start; padding: 8px;
+    grid-template-columns: minmax(0, 1fr) minmax(112px, 1fr);
+    min-width: 0; margin: 0; align-items: stretch; gap: 4px;
+    border-bottom: 1px solid var(--rhythm-line);
+  }
+  .week-mobile-person:last-child { border-bottom: 0; }
+  .week-mobile-identity {
+    display: flex; align-items: center; gap: 8px;
+    padding: 12px 8px; min-width: 0;
+  }
+  .week-mobile-identity > strong {
+    font-size: 13px; overflow-wrap: anywhere; min-width: 0;
+  }
+  .week-mobile-identity :global(.rhythm-avatar) {
+    width: 30px; height: 30px; flex: none;
+  }
+  .week-mobile .week-tile {
+    display: block; min-width: 0;
+    min-height: 72px; padding: 10px 12px;
   }
   @media (max-width: 360px) {
     .week-mobile-day { grid-template-columns: 38px minmax(0, 1fr); }
+    .week-mobile-identity :global(.rhythm-avatar) { display: none; }
+    .week-mobile .week-tile { padding: 8px; }
   }
-  .week-mobile-person > strong { font-size: 13px; overflow-wrap: anywhere; padding-top: 6px; }
-  .week-mobile .week-tile { display: block; min-width: 0; }
   .week-mobile .week-tile > summary {
     display: grid; grid-template-columns: minmax(0, 1fr) 8px; gap: 3px;
     align-items: center; min-height: 44px; cursor: pointer; list-style: none;
