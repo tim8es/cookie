@@ -73,6 +73,7 @@ test(
       ),
       stagingOwnerCalendarReschedule: { ...dependencies, cutoffMinutes: 0 },
     });
+    let fixtureTenant: string | undefined;
     try {
       await runMigrations(pool, resolve(process.cwd(), "db/migrations"));
       let userId = randomInt(100_000_000, 900_000_000);
@@ -106,6 +107,7 @@ test(
         idempotencyKey: randomUUID(),
       });
       const tenant = owner.tenantId;
+      fixtureTenant = tenant;
       const prefix = "/v1/organizations/" + tenant;
       const ownerProof = proof();
       await linkVerifiedTelegramOwner(pool, verifier, secret, {
@@ -197,21 +199,27 @@ test(
         new Date(anchor + minutes * 60000).toISOString();
       const early = at(75);
       const initial = at(200);
+      // Separate published windows anchor each target to the 15-minute grid.
       for (const staffId of staffIds) {
-        const draft = await post("/shift-plans", {
-          staffId,
-          locationId: owner.locationId,
-          startLocal: early.slice(0, 16),
-          endLocal: at(270).slice(0, 16),
-        });
-        await post(
-          "/staging-shift-publication",
-          {
-            shiftId: draft.plan.shiftId,
-            expectedRevision: draft.plan.revision,
-          },
-          200,
-        );
+        for (const [start, end] of [
+          [early, at(150)],
+          [initial, at(270)],
+        ] as const) {
+          const draft = await post("/shift-plans", {
+            staffId,
+            locationId: owner.locationId,
+            startLocal: start.slice(0, 16),
+            endLocal: end.slice(0, 16),
+          });
+          await post(
+            "/staging-shift-publication",
+            {
+              shiftId: draft.plan.shiftId,
+              expectedRevision: draft.plan.revision,
+            },
+            200,
+          );
+        }
       }
       const config = (cancel: number | null, move: number | null) => ({
         customerCancelCutoffMinutes: cancel,
@@ -372,8 +380,19 @@ test(
       assert.equal((await history(tokenB)).bookings[0].status, "Confirmed");
       assert.deepEqual(await snapshots(), terms);
     } finally {
-      await app.close();
-      await pool.end();
+      try {
+        await app.close();
+        // The integration suite shares a disposable database. Never leave
+        // this fixture's ready events for subsequent global worker tests.
+        if (fixtureTenant) {
+          await pool.query(
+            "DELETE FROM cookie_jobs.outbox_events WHERE tenant_id=$1::uuid",
+            [fixtureTenant],
+          );
+        }
+      } finally {
+        await pool.end();
+      }
     }
   },
 );
