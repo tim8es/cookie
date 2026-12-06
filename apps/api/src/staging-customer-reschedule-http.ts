@@ -116,8 +116,6 @@ export function registerStagingCustomerReschedule(
       )
         return reply.code(400).send({ error: "invalid-request" });
       const actor = verified.actor;
-      if (cutoffMinutes === "snapshot")
-        return reply.code(503).send({ error: "unavailable" });
       try {
         const slots = await runAuditedRead(pool, (client) =>
           listStagingCustomerRescheduleSlots(

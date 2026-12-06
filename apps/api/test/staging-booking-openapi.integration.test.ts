@@ -596,6 +596,32 @@ test(
         );
         const movePath = "/staging-customer-reschedule/" + id;
         const moveBody = { newStartAt: date + "T11:15:00.000Z" };
+        const snapshotSlots = (booking: string) =>
+          snapshotApp.inject({
+            method: "GET",
+            url:
+              prefix +
+              "/staging-customer-reschedule/" +
+              booking +
+              "/slots?localDate=" +
+              date,
+            headers: { authorization: "Bearer " + token },
+          });
+        const allowedSlots = await snapshotSlots(id);
+        assertStagingBookingResponse(moveSlotsRoute, "get", 200, allowedSlots);
+        assert.ok(
+          allowedSlots
+            .json()
+            .slots.some(
+              (slot: { startAt: string }) =>
+                slot.startAt === moveBody.newStartAt,
+            ),
+        );
+        const deniedSlots = await snapshotSlots(legacy.bookingId);
+        assert.equal(deniedSlots.statusCode, 409);
+        assert.deepEqual(deniedSlots.json(), {
+          error: "RESCHEDULE_POLICY_DENIED",
+        });
         const moveKey = randomUUID();
         const moved = await snapshotPost(movePath, moveBody, moveKey);
         assertStagingBookingResponse(

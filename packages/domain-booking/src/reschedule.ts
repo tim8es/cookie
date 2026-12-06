@@ -265,7 +265,7 @@ export async function listStagingCustomerRescheduleSlots(
   actor: TrustedActor,
   bookingId: string,
   localDate: string,
-  cutoffMinutes: number,
+  cutoffMinutes: number | "snapshot",
 ): Promise<{
   localDate: string;
   timeZone: string;
@@ -277,9 +277,10 @@ export async function listStagingCustomerRescheduleSlots(
     !Number.isFinite(Date.parse(localDate + "T00:00:00Z")) ||
     new Date(localDate + "T00:00:00Z").toISOString().slice(0, 10) !==
       localDate ||
-    !Number.isSafeInteger(cutoffMinutes) ||
-    cutoffMinutes < 0 ||
-    cutoffMinutes > 525600
+    (cutoffMinutes !== "snapshot" &&
+      (!Number.isSafeInteger(cutoffMinutes) ||
+        cutoffMinutes < 0 ||
+        cutoffMinutes > 525600))
   )
     fail("INVALID_RESCHEDULE_COMMAND");
   if (!actor?.opaqueSessionAuthority) throw new AuthorizationDeniedError();
@@ -421,19 +422,38 @@ async function availableRescheduleSlots(
   tenantId: string,
   booking: BookingRow,
   localDate: string,
-  cutoffMinutes: number,
+  cutoffMinutes: number | "snapshot",
 ): Promise<{
   localDate: string;
   timeZone: string;
   slots: { startAt: string; endAt: string }[];
 }> {
   if (booking.status !== "Confirmed") fail("BOOKING_NOT_CONFIRMED");
+  const policy =
+    cutoffMinutes === "snapshot"
+      ? await readBookingPolicySnapshot(client, tenantId, booking.id)
+      : undefined;
   const now = await client.query<{ now: Date }>(
     "SELECT clock_timestamp() AS now",
   );
+  if (cutoffMinutes === "snapshot") {
+    const serverNow = now.rows[0]?.now;
+    if (
+      !serverNow ||
+      evaluateBookingPolicyDeadline(
+        policy,
+        "reschedule",
+        serverNow,
+        booking.start_at,
+      ).kind !== "within-deadline"
+    )
+      fail("RESCHEDULE_POLICY_DENIED");
+  }
+  // Snapshot cutoff applies to the original Booking only. A target must be
+  // strictly in the future, matching the snapshot POST's final SQL guard.
   const deadline =
     (now.rows[0]?.now.getTime() ?? Number.POSITIVE_INFINITY) +
-    cutoffMinutes * 60_000;
+    (cutoffMinutes === "snapshot" ? 0 : cutoffMinutes) * 60_000;
   if (booking.start_at.getTime() <= deadline) fail("RESCHEDULE_POLICY_DENIED");
   const available = await readRescheduleAvailability(client, tenantId, booking);
   const previousStartAt = booking.start_at.toISOString();
