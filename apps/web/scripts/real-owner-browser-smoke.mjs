@@ -1091,6 +1091,28 @@ async function main() {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"RC9.4 service directory "+width+"px");
       await checkLabeledControls(cdp,"RC9.4 service directory "+width+"px");
+      await requireDom(cdp,"B-06 service row composition "+width,`(()=>{
+        const row=document.querySelector('.service-catalog [data-component=RecordRow]');
+        const copy=row?.querySelector(':scope > .rhythm-copy');
+        const price=row?.querySelector(':scope > .rhythm-trailing');
+        const icon=row?.querySelector(':scope > .service-record-icon');
+        const button=row?.querySelector(':scope > button.rhythm-action');
+        const editIcon=button?.querySelector('.service-edit-icon');
+        const editText=button?.querySelector('.service-edit-text');
+        if(!copy||!price||!icon||!button||!editIcon||!editText)return false;
+        if(button.disabled||button.getAttribute('aria-label')!=='Изменить услугу: '+copy.querySelector('strong')?.textContent.trim()||
+          button.textContent.trim()!=='Изменить')return false;
+        if(${width>=768})return getComputedStyle(row).display==='flex'&&
+          !icon.checkVisibility()&&!editIcon.checkVisibility()&&editText.checkVisibility();
+        const c=copy.getBoundingClientRect(),p=price.getBoundingClientRect(),
+          b=button.getBoundingClientRect(),i=icon.getBoundingClientRect();
+        return getComputedStyle(row).display==='grid'&&icon.checkVisibility()&&
+          editIcon.checkVisibility()&&!editText.checkVisibility()&&
+          i.width===36&&i.height===36&&b.width>=44&&b.height>=44&&
+          i.right<=c.left+1&&c.right<=b.left+1&&p.top>=c.bottom-1&&
+          Math.abs(p.left-c.left)<=1&&p.right<=b.left+1&&
+          row.scrollWidth<=row.clientWidth+1;
+      })()`);
       const geometry=await evaluate(cdp,`(()=>{
         const catalog=document.querySelector('.service-catalog')?.getBoundingClientRect();
         const workspace=document.querySelector('.service-workspace')?.getBoundingClientRect();

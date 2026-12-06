@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Plus } from "@lucide/svelte";
+  import { Pencil, Plus, Scissors } from "@lucide/svelte";
   import ActionButton from "../components/rhythm/ActionButton.svelte";
   import PageHeader from "../components/rhythm/PageHeader.svelte";
   import { onMount, tick } from "svelte";
@@ -260,11 +260,17 @@
                 subtitle: service.durationMinutes + " мин · " + (service.active ? "Активна" : "Черновик") + " · Буфер: " + service.postServiceBufferMinutes + " мин",
                 detail: priceFormatter.format(service.basePriceKopecks / 100),
               }}>
+                {#snippet leading()}
+                  <span class="service-record-icon" aria-hidden="true"><Scissors size={18} /></span>
+                {/snippet}
                 {#snippet action()}
                   {#if !service.active}
                     <ActionButton disabled={saving || uncertain || loading}
                       label={"Изменить услугу: " + service.displayName}
-                      onclick={() => startEdit(service)}>Изменить</ActionButton>
+                      onclick={() => startEdit(service)}>
+                      <span class="service-edit-icon" aria-hidden="true"><Pencil size={18} /></span>
+                      <span class="service-edit-text">Изменить</span>
+                    </ActionButton>
                   {/if}
                 {/snippet}
               </RecordRow>
@@ -329,6 +335,55 @@
   }
   .service-filter-status p {
     margin: 0;
+  }
+  .service-record-icon,
+  .service-edit-icon { display: none; }
+  @media (max-width: 767px) {
+    .service-catalog :global(.rhythm-record) {
+      display: grid;
+      grid-template-columns: 36px minmax(0, 1fr);
+      gap: 4px 12px;
+      min-height: 86px;
+      padding: 12px 0;
+    }
+    .service-catalog :global(.rhythm-record:has(> .rhythm-action)) {
+      grid-template-columns: 36px minmax(0, 1fr) 44px;
+    }
+    .service-record-icon {
+      display: grid;
+      place-items: center;
+      grid-column: 1;
+      grid-row: 1 / 3;
+      width: 36px;
+      height: 36px;
+      border-radius: var(--rhythm-radius);
+      background: var(--rhythm-selected);
+      color: var(--rhythm-on-selected);
+    }
+    .service-catalog :global(.rhythm-record > .rhythm-copy) {
+      grid-column: 2;
+      grid-row: 1;
+    }
+    .service-catalog :global(.rhythm-record > .rhythm-trailing) {
+      grid-column: 2;
+      grid-row: 2;
+      max-width: 100%;
+      justify-self: start;
+      text-align: left;
+      font-variant-numeric: tabular-nums;
+    }
+    .service-catalog :global(.rhythm-record > .rhythm-action) {
+      grid-column: 3;
+      grid-row: 1 / 3;
+      width: 44px;
+      min-height: var(--rhythm-control-height);
+      padding: 0;
+    }
+    .service-edit-icon { display: inline-flex; }
+    .service-edit-text { display: none; }
+  }
+  @media (max-width: 360px) {
+    .service-catalog :global(.rhythm-record) { column-gap: 8px; }
   }
   @media (min-width: 900px) {
     .service-directory {
