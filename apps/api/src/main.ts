@@ -1,7 +1,10 @@
 import { resolve } from "node:path";
 
 import { Pool } from "pg";
-import { createMigrationReadiness } from "../../../packages/platform-db/src/index.js";
+import {
+  createMigrationReadiness,
+  runSqlTransaction,
+} from "../../../packages/platform-db/src/index.js";
 import { parseStagingPublicationMode } from "../../../packages/domain-entitlement/src/index.js";
 
 import { createApp } from "./app.js";
@@ -12,6 +15,7 @@ import { parseStagingOwnerRescheduleCutoff } from "./staging-owner-calendar-resc
 import { parseControlledAppearanceMode } from "./staging-appearance-mode.js";
 import { parseConfig } from "./config.js";
 import { registerCompiledWeb } from "./static-web.js";
+import { resolvePublicBookingCatalog } from "./public-booking-http.js";
 import {
   createLiveTelegramIdentityAuth,
   createLiveTelegramSessionProvider,
@@ -244,7 +248,18 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 try {
   if (process.env.COOKIE_WEB_DIST) {
     // Optional same-origin compiled Svelte UI; absent or invalid files fail startup.
-    await registerCompiledWeb(app, process.env.COOKIE_WEB_DIST);
+    await registerCompiledWeb(
+      app,
+      process.env.COOKIE_WEB_DIST,
+      async (publicationId) =>
+        Boolean(
+          await resolvePublicBookingCatalog(
+            publicBookingEnabled && Boolean(tenantSessionVerifier),
+            (work) => runSqlTransaction(pool, work),
+            publicationId,
+          ),
+        ),
+    );
   }
   await app.listen({ host: config.host, port: config.port });
   if (identitySessionProviders.length > 0) {

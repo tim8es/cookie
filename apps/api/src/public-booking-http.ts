@@ -61,6 +61,22 @@ async function ownerTransaction<T>(
     work,
   );
 }
+export async function resolvePublicBookingCatalog(
+  enabled: boolean,
+  transaction: <T>(work: (client: PoolClient) => Promise<T>) => Promise<T>,
+  publicationId: string,
+) {
+  if (!enabled || !UUID.test(publicationId)) return null;
+  return transaction(async (client) => {
+    const scope = await readPublishedBookingScope(client, publicationId);
+    if (!scope) return null;
+    const catalog = await readPublishedBookingCatalog(client, publicationId);
+    return catalog && catalog.offers.length
+      ? { tenantId: scope.tenantId, catalog }
+      : null;
+  });
+}
+
 export function registerPublicBookingRoutes(
   app: FastifyInstance,
   deps: PublicBookingDependencies,
@@ -275,23 +291,12 @@ export function registerPublicBookingRoutes(
     "/v1/public/booking/:publicationId",
     async (request, reply) => {
       publicReply(reply);
-      if (!enabled || !UUID.test(request.params.publicationId))
-        return reply.code(404).send({ error: "unavailable" });
       try {
-        const result = await runSqlTransaction(pool, async (client) => {
-          const scope = await readPublishedBookingScope(
-            client,
-            request.params.publicationId,
-          );
-          if (!scope) return null;
-          const catalog = await readPublishedBookingCatalog(
-            client,
-            request.params.publicationId,
-          );
-          return catalog && catalog.offers.length
-            ? { tenantId: scope.tenantId, catalog }
-            : null;
-        });
+        const result = await resolvePublicBookingCatalog(
+          enabled,
+          (work) => runSqlTransaction(pool, work),
+          request.params.publicationId,
+        );
         return result
           ? reply.send(result)
           : reply.code(404).send({ error: "unavailable" });
