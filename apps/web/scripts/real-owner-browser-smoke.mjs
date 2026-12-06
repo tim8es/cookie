@@ -1281,9 +1281,58 @@ async function main() {
     assert.equal(await evaluate(cdp, "document.querySelector('.owner-form select').value"), locationId);
     await fill(cdp, ".owner-form input:nth-of-type(1)", "Synthetic E2E Staff");
     await evaluate(cdp, "(() => {const n=document.querySelectorAll('.owner-form input');n[0].value='Synthetic E2E Staff';n[0].dispatchEvent(new Event('input',{bubbles:true}));n[1].value='Stylist';n[1].dispatchEvent(new Event('input',{bubbles:true}));})()");
+    const staffCreatePath = "/v1/organizations/" + owner.tenantId + "/staff";
+    let lostStaffCreateRequests = 0;
+    cdp.onEvent("Network.requestWillBeSent", ({ request }) => {
+      if (request.url.startsWith(origin) && request.method === "POST" &&
+          new URL(request.url).pathname === staffCreatePath) lostStaffCreateRequests += 1;
+    });
+    await evaluate(cdp, "(() => {const send=window.fetch.bind(window);let lost=false;window.fetch=async(input,init)=>{if(!lost&&init?.method==='POST'&&String(input).endsWith(" + JSON.stringify(staffCreatePath) + ")){const response=await send(input,init);window.__kukiLostStaffCreateStatus=response.status;window.__kukiLostStaffCreateKey=new Headers(init.headers).get('idempotency-key');window.fetch=send;if(response.status===201)throw new TypeError('synthetic lost staff create response after commit');return response;}return send(input,init);};})()");
     await submitValidForm(cdp, ".owner-form");
-    await requireDom(cdp, "persisted staff renders",
-      "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Staff') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    await requireDom(cdp, "committed Staff create remains explicitly unresolved before reload",
+      "document.body.innerText.includes('Сервер не подтвердил результат создания профиля.') && document.body.innerText.includes('Результат создания неизвестен. Повторите сохранение с теми же данными и не покидайте страницу до подтверждения.')");
+    assert.equal(await evaluate(cdp, "window.__kukiLostStaffCreateStatus"), 201);
+    const lostStaffCreateKey = await evaluate(cdp, "window.__kukiLostStaffCreateKey");
+    assert.match(lostStaffCreateKey, /^[0-9a-f-]{36}$/);
+    assert.equal(lostStaffCreateRequests, 1, "Only one Staff create POST may be sent before reload");
+    const beforeStaffReload = await pool.query(
+      "SELECT (SELECT count(*)::int FROM cookie_staff.staff_profiles WHERE tenant_id=$1::uuid AND display_name='Synthetic E2E Staff') AS profiles, (SELECT count(*)::int FROM cookie_staff.staff_create_receipts WHERE tenant_id=$1::uuid) AS receipts",
+      [owner.tenantId],
+    );
+    assert.deepEqual(beforeStaffReload.rows[0], { profiles: 1, receipts: 1 });
+    assert.equal(await evaluate(cdp, "localStorage.length + sessionStorage.length"), 0);
+    await button(cdp, "Выйти");
+    await requireDom(cdp, "server logout after uncertain Staff create", "document.body.innerText.includes('Вы вышли') && !document.querySelector('.real-owner-nav')");
+    await cdp.send("Page.reload", { ignoreCache: true });
+    script = await loadAndEnterTelegram(cdp, origin, signedProof(botToken, userId), undefined, "business");
+    await requireDom(cdp, "same owner identity authenticated after reload", "document.querySelector('.real-owner-nav')");
+    await button(cdp, "Мастера");
+    await requireDom(cdp, "same owner identity reauthenticated after Staff create reload",
+      "document.querySelector('.real-owner-nav') && location.pathname==='/staff'");
+    await requireDom(cdp, "committed Staff appears from fresh server read after same-identity reauthentication",
+      "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Staff')");
+    assert.equal(await evaluate(cdp,
+      "document.body.innerText.includes('Результат создания неизвестен') || document.body.innerText.includes('Сервер не подтвердил результат создания профиля.')"), false,
+      "Reload should demonstrate that the in-memory uncertain-operation marker was lost");
+    assert.equal(await evaluate(cdp,
+      "Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Проверить сохранение')"), false,
+      "No positive-only receipt recovery action exists after reload");
+    assert.equal(await evaluate(cdp, "localStorage.length + sessionStorage.length"), 0);
+    assert.equal(lostStaffCreateRequests, 1, "Reload must not automatically repeat Staff creation");
+    const ownerTokenAfterReload = await evaluate(cdp,
+      "(async()=>{const r=await fetch('/v1/auth/browser-session',{headers:{'X-Kuki-Session':'1'}});if(!r.ok)return null;return (await r.json()).accessToken;})()");
+    assert.match(ownerTokenAfterReload ?? "", /^is_[A-Za-z0-9_-]+$/);
+    const receiptCheck = await fetch(origin + staffCreatePath + "/receipt", {
+      headers: { authorization: "Bearer " + ownerTokenAfterReload, "idempotency-key": lostStaffCreateKey },
+    });
+    assert.equal(receiptCheck.status, 404, "Current Staff API has no positive-only receipt recovery route");
+    const afterStaffReload = await pool.query(
+      "SELECT (SELECT count(*)::int FROM cookie_staff.staff_profiles WHERE tenant_id=$1::uuid AND display_name='Synthetic E2E Staff') AS profiles, (SELECT count(*)::int FROM cookie_staff.staff_create_receipts WHERE tenant_id=$1::uuid) AS receipts",
+      [owner.tenantId],
+    );
+    assert.deepEqual(afterStaffReload.rows[0], { profiles: 1, receipts: 1 },
+      "The committed Staff profile/receipt must remain exactly once; no duplicate POST is sent");
+    console.log("GAP REPRODUCED #304: committed Staff POST response lost; reload restores the server-backed row but loses the in-memory operation key/state; no receipt GET or actor-scoped recovery action; exactly one profile/receipt and no retry.");
     const staffReadsBeforeFilter = responses.filter(r=>r.path.endsWith("/staff")||r.path.endsWith("/services")).length;
     await fill(cdp, ".staff-directory input[type=search]", "  STYLIST  ");
     await requireDom(cdp, "staff search by specialization", "document.querySelector('.list-items [data-component=RecordRow]')?.innerText.includes('Synthetic E2E Staff')");
