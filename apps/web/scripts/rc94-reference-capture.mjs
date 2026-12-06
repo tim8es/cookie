@@ -15,6 +15,15 @@ import {
 
 const source = resolve("docs/design/rc9.4/kuki-concept-rc9.4.html");
 const output = resolve("apps/web/artifacts/rc94-reference-candidate");
+const referenceCommit = "d0db9e68077c91daebb3b050eda643dd7fc2a445";
+const referenceSourceGitBlobSha = "66e68c8c45aa1f8bb08b3d861461270483d7b116";
+const authWidths = [[320,568],[375,812],[1366,900]];
+const authComparability = {
+  status: "NON_EQUIVALENT",
+  pixelAcceptance: "BLOCKED",
+  dataMatch: "NOT VERIFIED",
+  reason: "RC9.4 business login/register shows email and Telegram together; #548 compiled runtime captures provider-specific email-only and Telegram-only states. These are not equivalent states.",
+};
 const widths = [[320,568],[375,812],[768,900],[1366,900],[1440,900]];
 const scenes = [
   { key: "B-03-sample-day", screen: "B-03", route: "overview", title: "Обзор",
@@ -28,6 +37,12 @@ const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 async function main() {
   const html = await readFile(source);
+  const sourceGitBlobSha = createHash("sha1")
+    .update(Buffer.from("blob " + html.length + "\0"))
+    .update(html)
+    .digest("hex");
+  assert.equal(sourceGitBlobSha, referenceSourceGitBlobSha,
+    "RC9.4 source does not match the approved d0db9e6 HTML blob");
   const server = createServer((req, res) => {
     const path = new URL(req.url, "http://127.0.0.1").pathname;
     if (path !== "/kuki-concept-rc9.4.html") return res.writeHead(404).end();
@@ -138,17 +153,109 @@ async function main() {
           comparison: "NOT RUN" });
       }
     }
-    assert.equal(records.length, scenes.length * widths.length);
+    // B-01 references are captured from the approved original concept at d0db9e6.
+    // The source blob is pinned above; no application/runtime route or remote data is used.
+    for (const [width, height] of authWidths) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      const url = origin + "/kuki-concept-rc9.4.html";
+      const navigation = await cdp.send("Page.navigate", { url });
+      assert.equal(navigation.errorText, undefined, "B-01 reference navigation failed");
+      await requireDom(cdp, "B-01 original landing entry", "document.querySelector('.entrybar [data-act=\"auth:business\"]')");
+      await click(cdp, '[data-act="auth:business"]');
+      await requireDom(cdp, "B-01 original business login", 
+        "document.querySelector('.auth-layout .auth-card h1')?.textContent.trim()==='Войдите в kuki' && " +
+        "!!document.querySelector('form#auth-form input[name=\"email\"]') && " +
+        "!!document.querySelector('form#auth-form input[name=\"password\"]') && " +
+        "!!document.querySelector('[data-act=\"telegram\"]') && " +
+        "!!document.querySelector('[data-act=\"authKind:register\"]')");
+
+      const captureAuth = async (authKind) => {
+        const metadata = await evaluate(cdp, "(async()=>{" +
+          "window.scrollTo(0,0);" +
+          "await document.fonts.ready;" +
+          "await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));" +
+          "return {width:innerWidth,height:innerHeight,dpr:devicePixelRatio," +
+          "locale:navigator.language,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone," +
+          "colorScheme:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'," +
+          "fontFamily:getComputedStyle(document.body).fontFamily," +
+          "scrollWidth:document.documentElement.scrollWidth," +
+          "emailEnabled:!!document.querySelector('form#auth-form input[name=\"email\"]')," +
+          "passwordEnabled:!!document.querySelector('form#auth-form input[name=\"password\"]')," +
+          "telegramEnabled:!!document.querySelector('[data-act=\"telegram\"]')};" +
+          "})()");
+        assert.equal(metadata.width, width);
+        assert.equal(metadata.height, height);
+        assert.equal(metadata.dpr, 1);
+        assert.equal(metadata.emailEnabled, true, "Original RC9.4 email form is missing");
+        assert.equal(metadata.passwordEnabled, true, "Original RC9.4 password form is missing");
+        assert.equal(metadata.telegramEnabled, true, "Original RC9.4 Telegram action is missing");
+        const shot = await cdp.send("Page.captureScreenshot", {
+          format: "png", fromSurface: true, captureBeyondViewport: false,
+        });
+        const png = Buffer.from(shot.data, "base64");
+        assert.ok(png.length > 1500);
+        assert.equal(png.subarray(0,8).toString("hex"), "89504e470d0a1a0a");
+        assert.equal(png.readUInt32BE(16), width);
+        assert.equal(png.readUInt32BE(20), height);
+        const file = "B-01-" + authKind + "-" + width + ".png";
+        await writeFile(join(output, file), png, { flag: "wx" });
+        records.push({
+          key: "B-01-" + authKind,
+          screen: "B-01",
+          actor: "owner",
+          state: "prototype-business-" + authKind,
+          route: "auth",
+          authPurpose: "business",
+          authKind,
+          providerConfiguration: { email: true, telegram: true },
+          stateSignature: "business|" + authKind + "|email+telegram|RC9.4-original",
+          file,
+          ...metadata,
+          referenceSha256: digest(png),
+          actualCandidate: "B-01-" + authKind,
+          dataMatch: "NOT VERIFIED",
+          approval: "NOT REVIEWED",
+          comparison: "BLOCKED_NON_EQUIVALENT",
+          pixelAcceptance: "BLOCKED",
+          comparisonReason: authComparability.reason,
+        });
+      };
+
+      await captureAuth("login");
+      await click(cdp, '[data-act="authKind:register"]');
+      await requireDom(cdp, "B-01 original business registration",
+        "document.querySelector('.auth-layout .auth-card h1')?.textContent.trim()==='Создайте аккаунт' && " +
+        "!!document.querySelector('form#auth-form input[name=\"email\"]') && " +
+        "!!document.querySelector('form#auth-form input[name=\"password\"]') && " +
+        "!!document.querySelector('[data-act=\"telegram\"]') && " +
+        "!!document.querySelector('[data-act=\"authKind:login\"]')");
+      await captureAuth("register");
+    }
+
+    assert.equal(authWidths.length * 2, 6, "B-01 reference capture must produce exactly six PNGs");
+
+    assert.equal(records.length, scenes.length * widths.length + authWidths.length * 2);
     assert.deepEqual(errors, []);
     assert.deepEqual(external, []);
     assert.deepEqual(interceptionFailures, []);
     const browser = await cdp.send("Browser.getVersion");
     await writeFile(join(output, "manifest.json"), JSON.stringify({
-      referenceRevision: "RC9.4", sourceSha256: digest(html), browser: browser.product,
-      testedSha: process.env.GITHUB_SHA ?? null, mode: "immutable-prototype-reference-candidate",
-      visualAcceptance: "NOT RUN", records,
+      referenceRevision: "RC9.4",
+      referenceCommit,
+      referenceSourceGitBlobSha: sourceGitBlobSha,
+      sourceSha256: digest(html),
+      authComparability: {
+        ...authComparability,
+        referenceProviderConfiguration: { email: true, telegram: true },
+        runtimeCandidate: "#548 provider-specific email-only and Telegram-only captures",
+      },
+      browser: browser.product,
+      testedSha: process.env.GITHUB_SHA ?? null,
+      mode: "immutable-prototype-reference-candidate",
+      visualAcceptance: "NOT RUN",
+      records,
     }, null, 2) + "\n", { flag: "wx" });
-    console.log("Captured " + records.length + " RC9.4 reference candidates; data match and visual acceptance NOT RUN");
+    console.log("Captured " + records.length + " RC9.4 reference candidates including six original B-01 PNGs; B-01 pixel acceptance BLOCKED for non-equivalent provider states");
   } finally {
     if (cdp) cdp.close();
     if (chrome && chrome.exitCode === null && !chrome.killed) chrome.kill("SIGTERM");
