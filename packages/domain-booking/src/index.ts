@@ -1,6 +1,7 @@
 /** Trusted F1 Booking commands; importing is not public API authorization. */
 export {
   createStagingCustomerBooking,
+  createStagingCustomerBookingWithPolicySnapshot,
   createBookingInternal,
   CreateBookingFailure,
   type StagingCustomerCreateBooking,
@@ -14,6 +15,7 @@ export {
 } from "./staging-customer-history.js";
 export {
   cancelStagingCustomerBooking,
+  cancelStagingCustomerBookingWithPolicySnapshot,
   cancelStagingOwnerBooking,
   cancelBookingInternal,
   CancelBookingFailure,
@@ -26,6 +28,7 @@ export { readStagingCreateReceipt } from "./staging-create-receipt.js";
 export {
   rescheduleBookingInternal,
   rescheduleStagingCustomerBooking,
+  rescheduleStagingCustomerBookingWithPolicySnapshot,
   rescheduleStagingOwnerBooking,
   listStagingOwnerRescheduleSlots,
   listStagingCustomerRescheduleSlots,

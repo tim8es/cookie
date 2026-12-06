@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
   cancelStagingCustomerBooking,
+  cancelStagingCustomerBookingWithPolicySnapshot,
   CancelBookingFailure,
 } from "../../../packages/domain-booking/src/index.js";
 import { readStagingCustomerContext } from "../../../packages/domain-customers/src/index.js";
@@ -17,7 +18,7 @@ const UUID =
 const KEY = /^[A-Za-z0-9._:-]{16,128}$/;
 export interface StagingCancellationDependencies
   extends StagingPublicationDependencies {
-  readonly cutoffMinutes: number;
+  readonly cutoffMinutes: number | "snapshot";
 }
 /** Undefined disables the entire route. Explicit operator config only. */
 export function parseStagingCancellationCutoff(
@@ -39,9 +40,10 @@ export function registerStagingCustomerCancellation(
 ): void {
   if (!enabled) return;
   if (
-    !Number.isSafeInteger(cutoffMinutes) ||
-    cutoffMinutes < 0 ||
-    cutoffMinutes > 525600
+    cutoffMinutes !== "snapshot" &&
+    (!Number.isSafeInteger(cutoffMinutes) ||
+      cutoffMinutes < 0 ||
+      cutoffMinutes > 525600)
   )
     throw new Error("Invalid staging cancellation dependency");
   app.get<{ Params: { tenantId: string } }>(
@@ -72,6 +74,8 @@ export function registerStagingCustomerCancellation(
             "staging.customer.booking.cancel",
           );
         });
+        if (cutoffMinutes === "snapshot")
+          return reply.code(503).send({ error: "unavailable" });
         return reply.send({ cutoffMinutes });
       } catch (error) {
         if (error instanceof AuthorizationDeniedError)
@@ -105,16 +109,15 @@ export function registerStagingCustomerCancellation(
       )
         return reply.code(400).send({ error: "invalid-request" });
       try {
+        const input = {
+          actor: verified.actor,
+          bookingId: req.params.bookingId,
+          idempotencyKey: key,
+        };
         return reply.send(
-          await cancelStagingCustomerBooking(
-            pool,
-            {
-              actor: verified.actor,
-              bookingId: req.params.bookingId,
-              idempotencyKey: key,
-            },
-            cutoffMinutes,
-          ),
+          cutoffMinutes === "snapshot"
+            ? await cancelStagingCustomerBookingWithPolicySnapshot(pool, input)
+            : await cancelStagingCustomerBooking(pool, input, cutoffMinutes),
         );
       } catch (error) {
         if (error instanceof AuthorizationDeniedError)

@@ -27,7 +27,10 @@ import {
   registerStagingCustomerCancellation,
   type StagingCancellationDependencies,
 } from "./staging-customer-cancellation-http.js";
-import { registerStagingCustomerBooking } from "./staging-customer-booking-http.js";
+import {
+  registerStagingCustomerBooking,
+  type StagingBookingDependencies,
+} from "./staging-customer-booking-http.js";
 import {
   registerPublicBookingRoutes,
   type PublicBookingDependencies,
@@ -127,7 +130,7 @@ export function createApp(
     readonly locationRoutes?: RealLocationRouteDependencies;
     readonly shiftPlanRoutes?: OwnerShiftPlanRouteDependencies;
     readonly stagingPublicationRoutes?: StagingPublicationDependencies;
-    readonly stagingCustomerBookingRoutes?: StagingPublicationDependencies;
+    readonly stagingCustomerBookingRoutes?: StagingBookingDependencies;
     readonly publicBookingRoutes?: PublicBookingDependencies;
     readonly stagingCustomerCancellationRoutes?: StagingCancellationDependencies;
     readonly stagingCustomerRescheduleRoutes?: StagingRescheduleDependencies;

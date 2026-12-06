@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
   rescheduleStagingCustomerBooking,
+  rescheduleStagingCustomerBookingWithPolicySnapshot,
   listStagingCustomerRescheduleSlots,
   RescheduleBookingFailure,
 } from "../../../packages/domain-booking/src/index.js";
@@ -22,7 +23,7 @@ const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z$/;
 
 export interface StagingRescheduleDependencies
   extends StagingPublicationDependencies {
-  readonly cutoffMinutes: number;
+  readonly cutoffMinutes: number | "snapshot";
 }
 /** No default or shared cancel cutoff; explicit private-staging operator config only. */
 export function parseStagingRescheduleCutoff(
@@ -44,9 +45,10 @@ export function registerStagingCustomerReschedule(
 ): void {
   if (!enabled) return;
   if (
-    !Number.isSafeInteger(cutoffMinutes) ||
-    cutoffMinutes < 0 ||
-    cutoffMinutes > 525600
+    cutoffMinutes !== "snapshot" &&
+    (!Number.isSafeInteger(cutoffMinutes) ||
+      cutoffMinutes < 0 ||
+      cutoffMinutes > 525600)
   )
     throw new Error("Invalid staging reschedule dependency");
 
@@ -78,6 +80,8 @@ export function registerStagingCustomerReschedule(
             "staging.customer.booking.reschedule",
           );
         });
+        if (cutoffMinutes === "snapshot")
+          return reply.code(503).send({ error: "unavailable" });
         return reply.send({ cutoffMinutes });
       } catch (error) {
         if (error instanceof AuthorizationDeniedError)
@@ -112,6 +116,8 @@ export function registerStagingCustomerReschedule(
       )
         return reply.code(400).send({ error: "invalid-request" });
       const actor = verified.actor;
+      if (cutoffMinutes === "snapshot")
+        return reply.code(503).send({ error: "unavailable" });
       try {
         const slots = await runAuditedRead(pool, (client) =>
           listStagingCustomerRescheduleSlots(
@@ -170,17 +176,23 @@ export function registerStagingCustomerReschedule(
       )
         return reply.code(400).send({ error: "invalid-request" });
       try {
+        const input = {
+          actor: verified.actor,
+          bookingId: request.params.bookingId,
+          idempotencyKey: key,
+          newStartAt: body.newStartAt.replace(".000Z", "Z"),
+        };
         return reply.send(
-          await rescheduleStagingCustomerBooking(
-            pool,
-            {
-              actor: verified.actor,
-              bookingId: request.params.bookingId,
-              idempotencyKey: key,
-              newStartAt: body.newStartAt.replace(".000Z", "Z"),
-            },
-            cutoffMinutes,
-          ),
+          cutoffMinutes === "snapshot"
+            ? await rescheduleStagingCustomerBookingWithPolicySnapshot(
+                pool,
+                input,
+              )
+            : await rescheduleStagingCustomerBooking(
+                pool,
+                input,
+                cutoffMinutes,
+              ),
         );
       } catch (error) {
         if (error instanceof AuthorizationDeniedError)

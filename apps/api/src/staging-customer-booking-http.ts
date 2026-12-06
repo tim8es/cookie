@@ -1,9 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import {
   createStagingCustomerBooking,
+  createStagingCustomerBookingWithPolicySnapshot,
   CreateBookingFailure,
   readStagingCreateReceipt,
 } from "../../../packages/domain-booking/src/index.js";
+import { resolveBookingPolicySnapshot } from "../../../packages/domain-tenancy/src/index.js";
 import { StagingPublicationDenied } from "../../../packages/domain-entitlement/src/index.js";
 import { readStagingCustomerContext } from "../../../packages/domain-customers/src/index.js";
 import { runSqlTransaction } from "../../../packages/platform-db/src/index.js";
@@ -23,10 +25,20 @@ function id(value: unknown): value is string {
   return typeof value === "string" && UUID.test(value);
 }
 
+export interface StagingBookingDependencies
+  extends StagingPublicationDependencies {
+  readonly policySnapshot?: boolean;
+}
+
 /** Separate opt-in staging composition. Never mount public booking routes. */
 export function registerStagingCustomerBooking(
   app: FastifyInstance,
-  { pool, verifier, enabled }: StagingPublicationDependencies,
+  {
+    pool,
+    verifier,
+    enabled,
+    policySnapshot = false,
+  }: StagingBookingDependencies,
 ): void {
   if (!enabled) return;
   app.get<{ Params: { tenantId: string } }>(
@@ -146,14 +158,21 @@ export function registerStagingCustomerBooking(
         return reply.code(400).send({ error: "invalid-request" });
       }
       try {
-        const receipt = await createStagingCustomerBooking(pool, {
+        const input = {
           actor,
           locationId: row.locationId,
           staffId: row.staffId,
           serviceId: row.serviceId,
           startAt: row.startAt.replace(".000Z", "Z"),
           idempotencyKey: key,
-        });
+        };
+        const receipt = policySnapshot
+          ? await createStagingCustomerBookingWithPolicySnapshot(
+              pool,
+              input,
+              resolveBookingPolicySnapshot,
+            )
+          : await createStagingCustomerBooking(pool, input);
         return reply.code(201).send(receipt);
       } catch (error) {
         if (error instanceof AuthorizationDeniedError)

@@ -11,6 +11,7 @@ import { parseStagingOwnerCancellationCutoff } from "./staging-owner-calendar-ca
 import { parseStagingOwnerRescheduleCutoff } from "./staging-owner-calendar-reschedule-http.js";
 import { parseControlledAppearanceMode } from "./staging-appearance-mode.js";
 import {
+  customerBookingPolicyRuntimeOptions,
   ownerBookingPolicyRuntimeOptions,
   parseControlledBookingPolicyMode,
 } from "./staging-booking-policy-mode.js";
@@ -173,31 +174,16 @@ const app = createApp(pool, {
           verifier: tenantSessionVerifier,
           enabled: publicBookingEnabled,
         },
-        stagingCustomerBookingRoutes: {
-          pool,
-          verifier: tenantSessionVerifier,
-          enabled: stagingCustomerBookingEnabled,
-        },
-        ...(stagingCancellationCutoff === undefined
-          ? {}
-          : {
-              stagingCustomerCancellationRoutes: {
-                pool,
-                verifier: tenantSessionVerifier,
-                enabled: true,
-                cutoffMinutes: stagingCancellationCutoff,
-              },
-            }),
-        ...(stagingRescheduleCutoff === undefined
-          ? {}
-          : {
-              stagingCustomerRescheduleRoutes: {
-                pool,
-                verifier: tenantSessionVerifier,
-                enabled: true,
-                cutoffMinutes: stagingRescheduleCutoff,
-              },
-            }),
+        ...customerBookingPolicyRuntimeOptions(
+          stagingBookingPolicyEnabled,
+          {
+            pool,
+            verifier: tenantSessionVerifier,
+            enabled: stagingCustomerBookingEnabled,
+          },
+          stagingCancellationCutoff,
+          stagingRescheduleCutoff,
+        ),
         sessionRoutes: {
           verifier: tenantSessionVerifier,
           policy: postgresTenantPolicyGuard(pool),

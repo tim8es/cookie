@@ -1,5 +1,6 @@
 import { parseStagingPublicationMode } from "../../../packages/domain-entitlement/src/index.js";
 import type { registerOwnerBookingPolicyRoutes } from "./booking-policy-http.js";
+import type { StagingPublicationDependencies } from "./staging-publication-http.js";
 
 /** Closed, synthetic staging opt-in; not a business policy. */
 export function parseControlledBookingPolicyMode(
@@ -31,4 +32,44 @@ export function ownerBookingPolicyRuntimeOptions(
       "Booking policy staging requires a tenant session verifier",
     );
   return { ownerBookingPolicyRoutes: dependencies };
+}
+
+/** Select all customer adapters together, after the existing closed-mode gate. */
+export function customerBookingPolicyRuntimeOptions(
+  snapshot: boolean,
+  dependencies: StagingPublicationDependencies,
+  cancelCutoff: number | undefined,
+  moveCutoff: number | undefined,
+) {
+  const cancel = snapshot
+    ? dependencies.enabled
+      ? ("snapshot" as const)
+      : undefined
+    : cancelCutoff;
+  const move = snapshot
+    ? dependencies.enabled
+      ? ("snapshot" as const)
+      : undefined
+    : moveCutoff;
+  return {
+    stagingCustomerBookingRoutes: { ...dependencies, policySnapshot: snapshot },
+    ...(cancel === undefined
+      ? {}
+      : {
+          stagingCustomerCancellationRoutes: {
+            ...dependencies,
+            enabled: true,
+            cutoffMinutes: cancel,
+          },
+        }),
+    ...(move === undefined
+      ? {}
+      : {
+          stagingCustomerRescheduleRoutes: {
+            ...dependencies,
+            enabled: true,
+            cutoffMinutes: move,
+          },
+        }),
+  };
 }

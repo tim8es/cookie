@@ -26,6 +26,7 @@ export type {
 export {
   BookingPolicyServiceNotFound,
   readServiceBookingOverride,
+  resolveBookingPolicySnapshot,
   saveServiceBookingOverride,
   validateSaveServiceBookingOverride,
 } from "./service-booking-policy.js";

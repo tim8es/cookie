@@ -6,6 +6,10 @@ import test from "node:test";
 import { Pool } from "pg";
 
 import { createApp } from "../src/app.js";
+import {
+  customerBookingPolicyRuntimeOptions,
+  parseControlledBookingPolicyMode,
+} from "../src/staging-booking-policy-mode.js";
 import { saveOwnerBookingPolicy } from "../src/booking-policy-config.js";
 import { verifyTenantActor } from "../src/session-context.js";
 import {
@@ -539,6 +543,114 @@ test(
         kind: "snapshot",
         snapshot: { cancelCutoffMinutes: 0, rescheduleCutoffMinutes: 90 },
       });
+
+      const snapshotApp = createApp(pool, {
+        ...customerBookingPolicyRuntimeOptions(
+          parseControlledBookingPolicyMode("enabled", true, false, "127.0.0.1"),
+          { pool, verifier: sessions, enabled: true },
+          undefined,
+          undefined,
+        ),
+      });
+      try {
+        const snapshotPost = (path: string, payload: object, key: string) =>
+          snapshotApp.inject({
+            method: "POST",
+            url: prefix + path,
+            headers: {
+              authorization: "Bearer " + token,
+              "idempotency-key": key,
+            },
+            payload,
+          });
+        const body = { ...selection, startAt: date + "T10:00:00.000Z" };
+        const createKey = randomUUID();
+        const created = await snapshotPost(
+          "/staging-customer-bookings",
+          body,
+          createKey,
+        );
+        assertStagingBookingResponse(
+          "staging-customer-bookings",
+          "post",
+          201,
+          created,
+        );
+        const id: string = created.json().bookingId;
+        assert.deepEqual(await readSnapshot(id), {
+          kind: "snapshot",
+          snapshot: { cancelCutoffMinutes: 0, rescheduleCutoffMinutes: 0 },
+        });
+        await saveOwnerBookingPolicy(pool, verifiedOwner, {
+          expectedRevision: 4,
+          config: {
+            customerCancelCutoffMinutes: 10080,
+            customerRescheduleCutoffMinutes: 10080,
+          },
+        });
+        assert.deepEqual(
+          (
+            await snapshotPost("/staging-customer-bookings", body, createKey)
+          ).json(),
+          created.json(),
+        );
+        const movePath = "/staging-customer-reschedule/" + id;
+        const moveBody = { newStartAt: date + "T11:15:00.000Z" };
+        const moveKey = randomUUID();
+        const moved = await snapshotPost(movePath, moveBody, moveKey);
+        assertStagingBookingResponse(
+          "staging-customer-reschedule/{bookingId}",
+          "post",
+          200,
+          moved,
+        );
+        assert.equal(moved.json().startAt, moveBody.newStartAt);
+        assert.deepEqual(
+          (await snapshotPost(movePath, moveBody, moveKey)).json(),
+          moved.json(),
+        );
+        const cancelPath = "/staging-customer-cancellation/" + id;
+        const cancelKey = randomUUID();
+        const cancelled = await snapshotPost(cancelPath, {}, cancelKey);
+        assertStagingBookingResponse(
+          "staging-customer-cancellation/{bookingId}",
+          "post",
+          200,
+          cancelled,
+        );
+        assert.deepEqual(
+          (await snapshotPost(cancelPath, {}, cancelKey)).json(),
+          cancelled.json(),
+        );
+        assert.deepEqual(await readSnapshot(id), {
+          kind: "snapshot",
+          snapshot: { cancelCutoffMinutes: 0, rescheduleCutoffMinutes: 0 },
+        });
+        const beforeHttpDenied = await ledger();
+        for (const target of [legacy.bookingId, noRule.bookingId]) {
+          const denied = await snapshotPost(
+            "/staging-customer-cancellation/" + target,
+            {},
+            randomUUID(),
+          );
+          assert.deepEqual(denied.json(), {
+            error: "CANCELLATION_POLICY_DENIED",
+          });
+          assert.equal(denied.statusCode, 409);
+        }
+        const deniedMove = await snapshotPost(
+          "/staging-customer-reschedule/" + legacy.bookingId,
+          moveBody,
+          randomUUID(),
+        );
+        assert.equal(deniedMove.statusCode, 409);
+        assert.deepEqual(deniedMove.json(), {
+          error: "RESCHEDULE_POLICY_DENIED",
+        });
+        assert.deepEqual(await ledger(), beforeHttpDenied);
+      } finally {
+        await snapshotApp.close();
+      }
     } finally {
       try {
         await app.close();
