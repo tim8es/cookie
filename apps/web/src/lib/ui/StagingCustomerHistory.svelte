@@ -59,6 +59,7 @@
     capabilityError = false;
   }
   async function loadCapability(id: string): Promise<void> {
+    if (import.meta.env.MODE !== "booking-policy-staging") return;
     const version = ++capabilityGeneration;
     const owner = session;
     const current = () => mounted && version === capabilityGeneration &&

@@ -29,6 +29,9 @@
   // Explicit build-time opt-in for the closed synthetic staging artifact.
   const servicePolicyEnabled = import.meta.env.MODE === "owner-policy-staging" ||
     import.meta.env.MODE === "booking-policy-staging";
+  const loadPolicyPanel = servicePolicyEnabled
+    ? () => import("./OwnerServiceBookingOverridePanel.svelte")
+    : undefined;
 
   let editor: ServiceForm | undefined;
 
@@ -301,9 +304,9 @@
       onCancelEdit={resetForm}
       frozen={uncertain}
     />
-    {#if policyService}
+    {#if policyService && loadPolicyPanel}
       {#key policyService.id}
-        {#await import("./OwnerServiceBookingOverridePanel.svelte")}
+        {#await loadPolicyPanel()}
           <p role="status">Загружаем настройки записи…</p>
         {:then module}
           <svelte:component this={module.default} enabled={true} {session}

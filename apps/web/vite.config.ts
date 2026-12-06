@@ -104,10 +104,51 @@ function ownerRouteBudget(): Plugin {
   };
 }
 
+function policyBuildIsolation(mode: string): Plugin {
+  return {
+    name: "booking-policy-build-isolation",
+    apply: "build",
+    configResolved(config) {
+      if (
+        mode === "owner-policy-staging" ||
+        mode === "booking-policy-staging"
+      ) {
+        const expected = path.resolve(config.root, `.tmp/${mode}-dist`);
+        if (path.resolve(config.root, config.build.outDir) !== expected)
+          throw new Error("Booking policy build requires isolated outDir");
+      }
+    },
+    generateBundle(_options, bundle) {
+      if (mode !== "production") return;
+      for (const item of Object.values(bundle)) {
+        if (item.type !== "chunk") continue;
+        for (const id of Object.keys(item.modules)) {
+          const name = id.replaceAll("\\", "/").split("?")[0] ?? "";
+          if (
+            /\/(?:OwnerBookingPolicy(?:Form|Panel)\.svelte|OwnerServiceBookingOverride(?:Form|Panel)\.svelte|(?:service-)?booking-policy-api\.ts|owner-service-booking-policy-panel\.ts)$/.test(
+              name,
+            )
+          )
+            this.error("Booking policy module leaked into production: " + name);
+        }
+        if (
+          item.code.includes("/staging-customer-bookings/") &&
+          item.code.includes("/capability")
+        )
+          this.error("Per-booking capability leaked into production");
+      }
+      console.log(
+        "PASS production excludes booking policy panels and transport",
+      );
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => ({
   plugins: [
     tailwindcss(),
     svelte({ preprocess: vitePreprocess({ script: true }) }),
+    policyBuildIsolation(mode),
     ...(mode === "ui-fixture" ? [] : [runtimeWithoutMock()]),
     ...(mode === "ui-fixture" ? [] : [ownerRouteBudget()]),
   ],
@@ -122,8 +163,8 @@ export default defineConfig(({ mode }) => ({
     outDir:
       mode === "ui-fixture"
         ? ".tmp/ui-fixture-dist"
-        : mode === "booking-policy-staging"
-          ? ".tmp/booking-policy-staging-dist"
+        : mode === "booking-policy-staging" || mode === "owner-policy-staging"
+          ? `.tmp/${mode}-dist`
           : "dist",
     emptyOutDir: true,
   },
