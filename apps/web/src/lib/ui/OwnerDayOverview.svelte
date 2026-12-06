@@ -113,7 +113,7 @@
           {#if data.entries.length}
             <div class="overview-visit-list">
               {#each data.entries.slice(0, limit) as entry (entry.id)}
-                <VisitRow visit={{
+                <VisitRow wholeRowAction visit={{
                   time: clock.format(new Date(entry.startAt)),
                   title: entry.serviceName,
                   subtitle: entry.staffName,
@@ -192,6 +192,18 @@
   }
   .overview-calendar-action :global(button) {
     width: 100%;
+  }
+  /* Keep the service name readable when the tablet overview has two columns. */
+  @media (min-width: 761px) and (max-width: 950px) {
+    .overview-visit-list { gap: 0; }
+    .overview-visit-list :global(.rhythm-record) {
+      display: grid;
+      grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+      align-items: start;
+      gap: 8px 10px;
+    }
+    .overview-visit-list :global(.rhythm-copy) { min-width: 0; }
+    .overview-visit-list :global(.rhythm-record > button) { justify-self: start; }
   }
   @media (max-width: 760px) {
     .overview-board {

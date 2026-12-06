@@ -1605,12 +1605,15 @@ async function main() {
       await requireOverview(cdp);
       await fill(cdp,".owner-day-overview select",locationId,"change");
       await requireDom(cdp,"real overview visit available",
-        "document.querySelector('.owner-day-overview select')?.value==="+JSON.stringify(locationId)+" && document.querySelectorAll('.owner-day-overview [data-component=VisitRow] button').length===1");
+        "document.querySelector('.owner-day-overview select')?.value==="+JSON.stringify(locationId)+" && document.querySelectorAll('.owner-day-overview button[data-component=VisitRow]').length===1");
     };
     await openOverviewVisit();
-    await evaluate(cdp,"document.querySelector('.owner-day-overview [data-component=VisitRow] button').click()");
+    assert.equal(await evaluate(cdp,"(()=>{const b=document.querySelector('.owner-day-overview button[data-component=VisitRow]');b.focus();return document.activeElement===b && b.tabIndex===0 && !b.disabled && !b.hasAttribute('aria-expanded') && !b.querySelector('button,a,input,select,textarea,[tabindex],[contenteditable]') && b.getAttribute('aria-label').startsWith('Открыть запись: ');})()"),true);
+    await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13,text:"\r",unmodifiedText:"\r"});
+    await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+    // Existing assertion verifies the same authorized branch/date/detail target.
     await requireDom(cdp,"overview visit opens matching authorized branch/date/detail",
-      "document.querySelector('.owner-calendar select')?.value==="+JSON.stringify(locationId)+" && document.querySelector('.owner-calendar input[type=date]')?.value==="+JSON.stringify(overviewDate)+" && document.querySelector('.owner-booking-detail dl')?.innerText.includes("+JSON.stringify(overviewBooking)+") && document.querySelector('.owner-visit-heading')?.innerText.includes('Synthetic E2E Edited Service')");
+      "document.querySelector('.owner-calendar select')?.value==="+JSON.stringify(locationId)+" && document.querySelector('.owner-calendar input[type=date]')?.value==="+JSON.stringify(overviewDate)+" && document.querySelector('dialog.owner-visit-shell[open] .owner-visit-fields')?.innerText.includes("+JSON.stringify(overviewBooking)+") && document.querySelector('dialog.owner-visit-shell[open] .owner-visit-heading')?.innerText.includes('Synthetic E2E Edited Service')");
     for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"RC9.4 overview visit detail "+width+"px");
@@ -1619,7 +1622,7 @@ async function main() {
     // A fresh authorized calendar response must not open the now-stale target.
     await openOverviewVisit();
     await pool.query("DELETE FROM cookie_booking.bookings WHERE tenant_id=$1::uuid AND id=$2::uuid",[owner.tenantId,overviewBooking]);
-    await evaluate(cdp,"document.querySelector('.owner-day-overview [data-component=VisitRow] button').click()");
+    await evaluate(cdp,"document.querySelector('.owner-day-overview button[data-component=VisitRow]').click()");
     await requireDom(cdp,"stale overview visit is not opened",
       "document.querySelector('.owner-calendar')?.innerText.includes('Запись больше не отображается') && !document.querySelector('.owner-booking-detail dl')");
     await insertCalendarFixture(bookingId,date+"T06:00:00Z");
