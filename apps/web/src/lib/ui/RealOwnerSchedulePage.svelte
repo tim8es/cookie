@@ -429,6 +429,10 @@
   }
   .schedule-record-content { width: 100%; }
   .schedule-directory { grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr)); }
+  @media (max-width: 767px) {
+    .schedule-directory { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+    .schedule-directory > .field { min-width: 0; }
+  }
   .schedule-directory > .field { margin: 0; gap: 4px; }
   .schedule-directory > p { grid-column: 1 / -1; margin: 0; }
   .schedule-directory select {
