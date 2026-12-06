@@ -1427,6 +1427,7 @@ async function main() {
     await checkWidth(cdp, "activated staging staff");
     await button(cdp, "Расписание");
     await requireDom(cdp, "draft ready for explicit publication", "document.querySelector('.schedule-summary')?.innerText.includes('Черновик') && Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Подготовить публикацию')");
+    await requireDom(cdp, "one shared week filter toolbar", "document.querySelectorAll('.schedule-directory').length===1 && document.querySelectorAll('.week-toolbar .schedule-directory select').length===2 && !!document.querySelector('.week-toolbar .week-range h2')");
     const scheduleReadsBeforeFilter = responses.filter(r=>r.path.endsWith("/shift-plans")||r.path.endsWith("/staging-shift-publication")||r.path.endsWith("/staff")||r.path.endsWith("/locations")).length;
     await fill(cdp, ".schedule-directory select:first-of-type", beforeRestart.staffId, "change");
     await requireDom(cdp, "staff schedule filter", "document.querySelector('.schedule-directory select').value==="+JSON.stringify(beforeRestart.staffId)+" && document.querySelector('.schedule-summary [data-component=RecordRow]')?.innerText.includes('Черновик')");
