@@ -281,7 +281,7 @@
     mounted = true;
     pendingVisit = initialVisit;
     onVisitConsumed();
-    showTimeline = window.matchMedia("(min-width: 901px)").matches;
+    showTimeline = window.matchMedia("(width > 700px)").matches;
     const timer = window.setTimeout(expire, Math.max(0, session.expiresAtUnixSeconds * 1000 - Date.now()));
     void load();
     return () => {
@@ -555,7 +555,7 @@
     font-size: 14px;
     overflow-wrap: anywhere;
   }
-  @media (min-width: 901px) {
+  @media (width > 700px) {
     .owner-calendar-week {
       grid-template-columns: repeat(7, minmax(146px, 1fr));
       grid-auto-flow: column;
