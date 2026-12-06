@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import ActionButton from "../components/rhythm/ActionButton.svelte";
   import { Input } from "../components/ui/input/index.js";
   import { projectScheduleWeek, scheduleMonday, shiftCivilDate, type ScheduleShift } from "../schedule-week";
@@ -9,11 +10,20 @@
   export let branches: ReadonlyMap<string, string>;
   export let zones: ReadonlyMap<string, string | null | undefined>;
   export let incomplete: boolean;
+  export let filters: Snippet;
   export let displayTime: (instant: string, locationId: string) => string;
 
   let anchor = new Date().toISOString().slice(0, 10);
   $: week = projectScheduleWeek(anchor, shifts, zones);
   $: monday = scheduleMonday(anchor);
+  $: sunday = shiftCivilDate(monday, 6);
+  const rangeDay = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "UTC", day: "numeric", month: "short",
+  });
+  $: weekRange = rangeDay.format(new Date(monday + "T00:00:00Z")) + " — " +
+    rangeDay.format(new Date(sunday + "T00:00:00Z"));
+  $: weekYear = monday.slice(0, 4) === sunday.slice(0, 4)
+    ? monday.slice(0, 4) : monday.slice(0, 4) + " — " + sunday.slice(0, 4);
   const label = new Intl.DateTimeFormat("ru-RU", {
     timeZone: "UTC", weekday: "short", day: "numeric", month: "short",
   });
@@ -43,14 +53,20 @@
 
 <section class="card schedule-week" aria-label="Недельный график">
   <div class="week-toolbar">
-    <h2>Неделя</h2>
     <div class="week-controls">
       <ActionButton label="Предыдущая неделя" onclick={() => changeWeek(-1)} disabled={monday <= "1900-01-07"}>‹</ActionButton>
+      <div class="week-range">
+        <h2>{weekRange}</h2>
+        <small>{weekYear}</small>
+      </div>
+      <ActionButton label="Следующая неделя" onclick={() => changeWeek(1)} disabled={monday >= "2099-12-18"}>›</ActionButton>
       <label class="field">Дата недели
         <Input type="date" value={anchor} min="1900-01-01" max="2099-12-24"
           onchange={(event) => chooseDate(event.currentTarget.value)} />
       </label>
-      <ActionButton label="Следующая неделя" onclick={() => changeWeek(1)} disabled={monday >= "2099-12-18"}>›</ActionButton>
+    </div>
+    <div class="week-filters">
+      {@render filters()}
     </div>
   </div>
   <p class="owner-form-note">Смены из текущей серверной выдачи. Даты — по часовому поясу каждого филиала. Пустая ячейка не означает выходной или свободное время.</p>
@@ -126,16 +142,24 @@
 
 <style>
   .schedule-week { min-width: 0; margin-bottom: 16px; }
-  .week-toolbar, .week-controls {
-    display: flex;
-    align-items: end;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 12px;
-    min-width: 0;
+  .week-toolbar {
+    display: flex; align-items: flex-start; flex-wrap: wrap;
+    gap: var(--rhythm-gap); min-width: 0;
   }
-  .week-toolbar h2 { margin: 0; }
-  .week-controls .field { margin: 0; min-width: 0; }
+  .week-controls {
+    flex: 1 1 280px; display: grid;
+    grid-template-columns: var(--rhythm-control-height) minmax(0, 1fr) var(--rhythm-control-height);
+    align-items: center; gap: 10px; min-width: 0;
+  }
+  .week-range { min-width: 0; text-align: center; overflow-wrap: anywhere; }
+  .week-range h2 { margin: 0; font-size: 16px; font-variant-numeric: tabular-nums; }
+  .week-range small { display: block; font-size: 12px; color: var(--rhythm-muted); }
+  .week-controls .field { grid-column: 1 / -1; margin: 0; min-width: 0; }
+  .week-controls .field :global(input) { width: 100%; min-width: 0; }
+  .week-filters { flex: 1 1 348px; min-width: 0; }
+  @media (max-width: 1100px) {
+    .week-controls, .week-filters { flex-basis: 100%; }
+  }
   .week-desktop {
     display: none;
     border: 1px solid var(--rhythm-line);

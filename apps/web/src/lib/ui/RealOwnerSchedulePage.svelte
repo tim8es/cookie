@@ -273,31 +273,32 @@
   <OwnerScheduleWeek shifts={[...visiblePlans, ...visiblePublished]}
     names={weekNames} branches={weekBranches} zones={weekZones}
     incomplete={hasMore || publishedHasMore || !!publicationError}
-    displayTime={(instant, id) => displayTime(instant, locationById.get(id))} />
+    displayTime={(instant, id) => displayTime(instant, locationById.get(id))}>
+    {#snippet filters()}
+      <div class="rhythm-stack schedule-directory" aria-label="Фильтры расписания">
+        <label class="field">Мастер
+          <select bind:value={filterStaffId}>
+            <option value="">Все мастера</option>
+            {#each staff as member (member.id)}<option value={member.id}>{member.displayName}</option>{/each}
+          </select>
+        </label>
+        <label class="field">Филиал
+          <select bind:value={filterLocationId}>
+            <option value="">Все филиалы</option>
+            {#each locations as location (location.id)}<option value={location.id}>{location.displayName}</option>{/each}
+          </select>
+        </label>
+        {#if filterStaffId || filterLocationId}
+          <ActionButton onclick={() => { filterStaffId = ""; filterLocationId = ""; }}>Сбросить фильтры</ActionButton>
+        {/if}
+        <p class="rhythm-muted" role="status">Черновики: {visiblePlans.length} из {plans.length}{#if !publicationError}. Опубликованные: {visiblePublished.length} из {published.length}{/if}</p>
+      </div>
+    {/snippet}
+  </OwnerScheduleWeek>
 {/if}
 <div class="schedule-workspace">
   <section class="card schedule-directory-panel">
     <ThemeScope>
-      {#if loaded && !loading}
-        <div class="rhythm-stack schedule-directory" aria-label="Фильтры расписания">
-          <label class="field">Мастер
-            <select bind:value={filterStaffId}>
-              <option value="">Все мастера</option>
-              {#each staff as member (member.id)}<option value={member.id}>{member.displayName}</option>{/each}
-            </select>
-          </label>
-          <label class="field">Филиал
-            <select bind:value={filterLocationId}>
-              <option value="">Все филиалы</option>
-              {#each locations as location (location.id)}<option value={location.id}>{location.displayName}</option>{/each}
-            </select>
-          </label>
-          {#if filterStaffId || filterLocationId}
-            <ActionButton onclick={() => { filterStaffId = ""; filterLocationId = ""; }}>Сбросить фильтры</ActionButton>
-          {/if}
-          <p class="rhythm-muted" role="status">Черновики: {visiblePlans.length} из {plans.length}{#if !publicationError}. Опубликованные: {visiblePublished.length} из {published.length}{/if}</p>
-        </div>
-      {/if}
       <div class="card-title"><h2>Будущие черновики</h2></div>
       {#if loading}
         <OwnerReadPlaceholder label="Загружаем смены…" />
@@ -427,14 +428,17 @@
     overflow-wrap: anywhere;
   }
   .schedule-record-content { width: 100%; }
-  .schedule-directory { grid-template-columns: minmax(0, 1fr); }
+  .schedule-directory { grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr)); }
+  .schedule-directory > .field { margin: 0; gap: 4px; }
+  .schedule-directory > p { grid-column: 1 / -1; margin: 0; }
   .schedule-directory select {
+    min-height: var(--rhythm-control-height);
     min-width: 0;
     max-width: 100%;
     width: 100%;
     box-sizing: border-box;
   }
-  .schedule-directory-panel :global(button) {
+  .schedule-directory-panel :global(button), .schedule-directory :global(button) {
     min-width: 0;
     max-width: 100%;
     height: auto;
