@@ -1,9 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import {
   createStagingCustomerBooking,
+  createStagingCustomerBookingWithPolicySnapshot,
   CreateBookingFailure,
   readStagingCreateReceipt,
+  readOwnStagingBookingCapability,
+  type BookingSelfServiceCapability,
 } from "../../../packages/domain-booking/src/index.js";
+import { resolveBookingPolicySnapshot } from "../../../packages/domain-tenancy/src/index.js";
 import { StagingPublicationDenied } from "../../../packages/domain-entitlement/src/index.js";
 import { readStagingCustomerContext } from "../../../packages/domain-customers/src/index.js";
 import { runSqlTransaction } from "../../../packages/platform-db/src/index.js";
@@ -12,6 +16,7 @@ import {
   requireTenantPermission,
 } from "../../../packages/platform-identity/src/index.js";
 import type { StagingPublicationDependencies } from "./staging-publication-http.js";
+import { runAuditedRead } from "./protected-tenant-transaction.js";
 import { verifyTenantActor } from "./session-context.js";
 import { stagingBookingTransportError } from "./staging-booking-transport.js";
 
@@ -23,12 +28,69 @@ function id(value: unknown): value is string {
   return typeof value === "string" && UUID.test(value);
 }
 
+export interface StagingBookingDependencies
+  extends StagingPublicationDependencies {
+  readonly policySnapshot?: boolean;
+}
+
+function capabilityState(value: BookingSelfServiceCapability["cancellation"]) {
+  return value.kind === "administrator" ? value.reason : value.kind;
+}
+
 /** Separate opt-in staging composition. Never mount public booking routes. */
 export function registerStagingCustomerBooking(
   app: FastifyInstance,
-  { pool, verifier, enabled }: StagingPublicationDependencies,
+  {
+    pool,
+    verifier,
+    enabled,
+    policySnapshot = false,
+  }: StagingBookingDependencies,
 ): void {
   if (!enabled) return;
+  if (policySnapshot)
+    app.get<{ Params: { tenantId: string; bookingId: string } }>(
+      "/v1/organizations/:tenantId/staging-customer-bookings/:bookingId/capability",
+      async (request, reply) => {
+        reply.header("Cache-Control", "no-store");
+        reply.header("Pragma", "no-cache");
+        reply.header("Vary", "Authorization");
+        const verified = await verifyTenantActor(
+          request.headers.authorization,
+          request.params.tenantId,
+          verifier,
+        );
+        if (!verified.actor)
+          return reply.code(verified.status).send({ error: verified.error });
+        if (
+          !id(request.params.bookingId) ||
+          Object.keys(request.query as object).length !== 0
+        )
+          return reply.code(400).send({ error: "invalid-request" });
+        const actor = verified.actor;
+        try {
+          const result = await runAuditedRead(pool, (client) =>
+            readOwnStagingBookingCapability(
+              client,
+              actor,
+              request.params.bookingId,
+            ),
+          );
+          if (!result)
+            return reply.code(404).send({ error: "BOOKING_NOT_FOUND" });
+          const cancellation = capabilityState(result.cancellation);
+          const reschedule = capabilityState(result.reschedule);
+          if (cancellation === "unknown" || reschedule === "unknown")
+            return reply.code(503).send({ error: "unavailable" });
+          return reply.send({ cancellation, reschedule });
+        } catch (error) {
+          if (error instanceof AuthorizationDeniedError)
+            return reply.code(403).send({ error: "forbidden" });
+          return reply.code(503).send({ error: "unavailable" });
+        }
+      },
+    );
+
   app.get<{ Params: { tenantId: string } }>(
     "/v1/organizations/:tenantId/staging-customer-bookings/capability",
     async (request, reply) => {
@@ -146,14 +208,21 @@ export function registerStagingCustomerBooking(
         return reply.code(400).send({ error: "invalid-request" });
       }
       try {
-        const receipt = await createStagingCustomerBooking(pool, {
+        const input = {
           actor,
           locationId: row.locationId,
           staffId: row.staffId,
           serviceId: row.serviceId,
           startAt: row.startAt.replace(".000Z", "Z"),
           idempotencyKey: key,
-        });
+        };
+        const receipt = policySnapshot
+          ? await createStagingCustomerBookingWithPolicySnapshot(
+              pool,
+              input,
+              resolveBookingPolicySnapshot,
+            )
+          : await createStagingCustomerBooking(pool, input);
         return reply.code(201).send(receipt);
       } catch (error) {
         if (error instanceof AuthorizationDeniedError)

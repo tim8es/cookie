@@ -7,6 +7,9 @@ import test from "node:test";
 import { Pool } from "pg";
 
 import { createApp } from "../src/app.js";
+import { runAuditedRead } from "../src/protected-tenant-transaction.js";
+import { verifyTenantActor } from "../src/session-context.js";
+import { readOwnStagingBookingPolicy } from "../../../packages/domain-booking/src/index.js";
 import { provisionStagingCustomer } from "../../../packages/domain-customers/src/staging-customer.js";
 import {
   issueStagingGrant,
@@ -411,6 +414,46 @@ test(
       const replay = await request(good.token, start, key);
       assert.equal(replay.statusCode, 201);
       assert.deepEqual(replay.json(), successful.json());
+
+      // Existing records remain legacy until an actual immutable snapshot exists.
+      const policyBookingId: string = successful.json().bookingId;
+      const verifiedActor = async (token: string) => {
+        const result = await verifyTenantActor(
+          "Bearer " + token,
+          tenant,
+          sessions,
+        );
+        assert.ok(result.actor);
+        return result.actor;
+      };
+      const ownActor = await verifiedActor(good.token);
+      const foreign = await customer(19191032);
+      const foreignActor = await verifiedActor(foreign.token);
+      const readPolicy = (actor: typeof ownActor, id = policyBookingId) =>
+        runAuditedRead(pool, (client) =>
+          readOwnStagingBookingPolicy(client, actor, id),
+        );
+      assert.deepEqual(await readPolicy(ownActor), {
+        cancellation: "legacy",
+        reschedule: "legacy",
+      });
+      await pool.query(
+        `INSERT INTO cookie_booking.booking_policy_snapshots
+          (tenant_id, booking_id, cancel_cutoff_minutes, reschedule_cutoff_minutes)
+         VALUES ($1, $2, 0, NULL)`,
+        [tenant, policyBookingId],
+      );
+      assert.deepEqual(await readPolicy(ownActor), {
+        cancellation: "configured",
+        reschedule: "no-rule",
+      });
+      assert.equal(await readPolicy(foreignActor), null);
+      assert.equal(await readPolicy(foreignActor, randomUUID()), null);
+      assert.equal(await readPolicy(ownActor, randomUUID()), null);
+      await assert.rejects(readPolicy(await verifiedActor(ownerToken)), {
+        name: "AuthorizationDeniedError",
+      });
+      assert.deepEqual(await durable(pool, tenant), one);
 
       // Grant revoked before a *new* command resumes. Existing exact receipt
       // remains recoverable while the exact Customer authorization is valid.

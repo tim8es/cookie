@@ -50,6 +50,7 @@ const KEY = /^[A-Za-z0-9._:-]{1,128}$/;
 
 const OWNER_PERMISSIONS = [
   "organization.context.read",
+  "organization.booking-policy.manage",
   "organization.transfer-owner",
   "booking.create",
   "booking.read",
