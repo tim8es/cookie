@@ -2554,21 +2554,37 @@ async function main() {
     const toggle = disclosure + "?.querySelector('summary')";
     const times = summary + "?.querySelectorAll('dl dd')";
     const timesVisible = `Array.from(${times}??[]).slice(0,2).filter(e=>e.checkVisibility({contentVisibilityAuto:true,visibilityProperty:true})).length===2`;
+    await viewport(cdp,1366,900);
+    await requireDom(cdp,"desktop retains full reschedule summary",
+      `${summary}?.querySelector("h4")?.getClientRects().length>0 && !${toggle}?.classList.contains("compact-heading")`);
+    for(const [w,h] of [[320,568],[375,812]]) {
+      await viewport(cdp,w,h);
+      await requireDom(cdp,`mobile one-card reschedule summary ${w}`,
+        `${disclosure}?.open===false && !${summary}?.querySelector("h4") && ${toggle}?.querySelector(".summary-copy strong")?.textContent.trim().length>0 && ${toggle}?.querySelector(".summary-copy .context")?.textContent.includes("мин") && ${toggle}?.querySelector(".price")?.textContent.includes("₽") && ${toggle}?.getBoundingClientRect().height>=44`);
+      const geom=await evaluate(cdp,`(()=>{const q=${summary};const slot=(${ownerEditRoot}).querySelector("button[data-slot-start]");return {w:${w},cardH:q?.getBoundingClientRect().height,firstSlotY:slot?.getBoundingClientRect().top,scrollY:window.scrollY};})()`);
+      console.log("B05_COMPACT_GEOMETRY "+JSON.stringify(geom));
+      await checkWidth(cdp,`B-05 compact disclosure ${w}`);
+    }
     const pressKey = async (key, code, windowsVirtualKeyCode) => {
-      await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key,code,windowsVirtualKeyCode});
+      await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key,code,windowsVirtualKeyCode,
+        ...(key==="Enter"?{text:"\r",unmodifiedText:"\r"}:{})});
       await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key,code,windowsVirtualKeyCode});
     };
     await requireDom(cdp,"mobile details initially collapsed",`${disclosure}?.open===false`);
     await evaluate(cdp,ownerEditRoot+"?.querySelector('.owner-reschedule-screen h3').focus()");
     await pressKey("Tab","Tab",9);
     await requireDom(cdp,"Tab reaches native disclosure",`document.activeElement===${toggle}`);
+    await requireDom(cdp,"visible keyboard focus on compact disclosure",
+      `getComputedStyle(${toggle}).outlineStyle!=="none" && parseFloat(getComputedStyle(${toggle}).outlineWidth)>=2`);
     await pressKey(" ","Space",32);
     await requireDom(cdp,"Space reveals both times",`${disclosure}?.open===true && (${timesVisible})`);
+    await requireDom(cdp,"mobile disclosure reveals staff",
+      `${disclosure}?.querySelector("p.context")?.textContent.includes("Мастер:")`);
     const previousTime=await evaluate(cdp,`${times}[0].textContent.trim()`);
     assert.ok(previousTime);
     assert.equal(await evaluate(cdp,`${times}[1].textContent.trim()`),"Не выбрано");
-    await pressKey(" ","Space",32);
-    await requireDom(cdp,"Space collapses details",`${disclosure}?.open===false`);
+    await pressKey("Enter","Enter",13);
+    await requireDom(cdp,"Enter collapses details",`${disclosure}?.open===false`);
     await ownerGrid.selectSlot(ownerMoveStart);
     const chosen=ownerEditRoot+"?.querySelector("+JSON.stringify(`button[data-slot-start="${ownerMoveStart}"]`)+")";
     const chosenLabel=await evaluate(cdp,`${chosen}.getAttribute('aria-label')`);
