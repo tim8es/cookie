@@ -1,0 +1,122 @@
+name: F1 public booking evidence (#222)
+
+on:
+  push:
+    branches:
+      - test/f1-222-public-booking-ci
+  pull_request:
+    branches:
+      - integration/f1-538-539-540
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  positive-public-booking:
+    if: github.event_name == 'push' || github.head_ref == 'test/f1-222-public-booking-ci'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "26"
+      - name: Verify exact product tree and build runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          git diff --exit-code 3a1febf3bba5dcffd45aac4eccd14a56389a1365 HEAD -- . ':!.github/workflows/f1-public-booking-evidence.yml' ':!tests/local-booking/run.sh' ':!tests/local-booking/journey.py'
+          bash scripts/ci/f1-gates.sh install
+          pnpm build:runtime
+      - name: Prepare isolated tools (no project dependency changes)
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/kuki-public-booking-tools"
+          mkdir -m 700 "$tools"
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --save-exact @sparticuz/chromium@140.0.0
+          python -m pip install --disable-pip-version-check --target "$tools/mail-test" playwright==1.55.0 aiosmtpd==1.4.6
+          test "$(id -u)" -ne 0
+          test -x /usr/lib/postgresql/16/bin/initdb
+          test -x /usr/lib/postgresql/16/bin/pg_ctl
+          /usr/lib/postgresql/16/bin/postgres --version
+          PYTHONPATH="$tools/mail-test" python -c 'import aiosmtpd, playwright.sync_api'
+      - name: Public booking positive journey on disposable loopback PostgreSQL
+        id: public_booking
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tools="$RUNNER_TEMP/kuki-public-booking-tools"
+          log=$(mktemp "$RUNNER_TEMP/kuki-public-booking-log.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          # No real secrets or external mail: the existing journey uses its own
+          # generated synthetic credentials and a loopback-only SMTP mailbox.
+          # Never publish raw failure logs, URLs, MIME, profiles or DB backups.
+          status=0
+          KUKI_TEST_TOOLS_DIR="$tools" KUKI_TEST_PG_BIN=/usr/lib/postgresql/16/bin \
+            bash tests/local-booking/run.sh >"$log" 2>&1 || status=$?
+          # Emit only fixed allowlisted labels or numeric locations/counters.
+          python - "$log" <<'PY'
+          import re, sys
+          stages = ["chromium-prepare","postgres-version","postgres-init","postgres-start","database-create","migrations","published-scope-test","browser-journey","postgres-restart","restart-assertions","cold-backup","restore-start","restore-assertions","owner-setup","owner-publish","client-clean-context","client-auth-and-selection","client-confirm","publication-replay","client-history","revoke-reissue","owner-calendar","second-calendar-detail"]
+          checks = ["client-confirmed-201-revalidated-price","client-history-matched","first-calendar-detail-matched","second-calendar-detail-matched","first-calendar-modal-closed","race-booked","race-revoked"]
+          fixed = {"STAGE " + x for x in stages} | {"CHECK " + x for x in checks}
+          fixed |= {
+              "PASS ordinary owner UI published and copied the persistent link",
+              "PASS owner revoke/reissue generated new link; old link denied; existing booking remains in client history and owner calendar",
+          }
+          prefixes = ("PASS PostgreSQL restart", "PASS cold backup restored into separate cluster and new database")
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as source:
+              for raw in source:
+                  line = raw.strip()
+                  if line in fixed:
+                      print(line)
+                      continue
+                  for prefix in prefixes:
+                      if line == prefix or line.startswith(prefix + " "):
+                          print(prefix)
+                          break
+                  else:
+                      m = re.fullmatch(r'STAGE_ERROR run\.sh line=(\d+) exit=(\d+)', line)
+                      if m:
+                          print(f"STAGE_ERROR run.sh line={m[1]} exit={m[2]}")
+                      m = re.fullmatch(r'File "[^"]*/tests/local-booking/journey\.py", line (\d+), in [a-zA-Z_<>]+', line)
+                      if m:
+                          print(f"DIAG journey.py line={m[1]}")
+                      m = re.fullmatch(r'# (tests|pass|fail|skipped) (\d+)', line)
+                      if m:
+                          print(f"DB_TEST {m[1]}={m[2]}")
+                      m = re.fullmatch(r'(ok|not ok) (\d+) - published booking scope isolates organizations, locations and grants(?: #.*)?', line)
+                      if m:
+                          print(f"DB_TEST published-scope={m[1]}")
+                      m = re.match(r'^(?:playwright\._impl\._errors\.)?(TimeoutError|AssertionError|RuntimeError|CalledProcessError|ConnectionRefusedError|ModuleNotFoundError|HTTPError)(?::|$)', line)
+                      if m:
+                          print(f"DIAG exception={m[1]}")
+          PY
+          if [[ "$status" -ne 0 ]]; then
+            echo "Public booking journey failed (exit $status); raw logs withheld to protect synthetic auth proofs."
+            exit "$status"
+          fi
+          for marker in \
+            'PASS ordinary owner UI published and copied the persistent link' \
+            'PASS owner revoke/reissue generated new link; old link denied; existing booking remains in client history and owner calendar' \
+            'PASS PostgreSQL restart' \
+            'PASS cold backup restored into separate cluster and new database'; do
+            grep -Fq "$marker" "$log"
+          done
+          echo 'PASS #222 existing public booking journey, restart and restore'
