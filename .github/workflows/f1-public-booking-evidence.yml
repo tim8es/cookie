@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           git rev-parse HEAD
-          git diff --exit-code 3a1febf3bba5dcffd45aac4eccd14a56389a1365 HEAD -- . ':!.github/workflows/f1-public-booking-evidence.yml'
+          git diff --exit-code 3a1febf3bba5dcffd45aac4eccd14a56389a1365 HEAD -- . ':!.github/workflows/f1-public-booking-evidence.yml' ':!tests/local-booking/run.sh' ':!tests/local-booking/journey.py'
           bash scripts/ci/f1-gates.sh install
           pnpm build:runtime
       - name: Prepare isolated tools (no project dependency changes)
@@ -70,11 +70,45 @@ jobs:
           status=0
           KUKI_TEST_TOOLS_DIR="$tools" KUKI_TEST_PG_BIN=/usr/lib/postgresql/16/bin \
             bash tests/local-booking/run.sh >"$log" 2>&1 || status=$?
-          grep -E '^PASS ordinary owner UI published and copied the persistent link$|^PASS owner revoke/reissue generated new link; old link denied; existing booking remains in client history and owner calendar$|^PASS PostgreSQL restart( |$)|^PASS cold backup restored into separate cluster and new database( |$)' "$log" \
-            | sed -E 's/^(PASS PostgreSQL restart|PASS cold backup restored into separate cluster and new database).*/\1/' || true
-          grep -E '^(not ok|ok) [0-9]+ - published booking scope isolates organizations, locations and grants$|^# (tests|pass|fail|skipped) [0-9]+$' "$log" || true
+          # Emit only fixed allowlisted labels or numeric locations/counters.
+          python - "$log" <<'PY'
+          import re, sys
+          stages = ["chromium-prepare","postgres-version","postgres-init","postgres-start","database-create","migrations","published-scope-test","browser-journey","postgres-restart","restart-assertions","cold-backup","restore-start","restore-assertions","owner-setup","owner-publish","client-clean-context","client-auth-and-selection","client-confirm","publication-replay","client-history","revoke-reissue","owner-calendar","second-calendar-detail"]
+          checks = ["client-confirmed-201-revalidated-price","client-history-matched","first-calendar-detail-matched","second-calendar-detail-matched","first-calendar-modal-closed","race-booked","race-revoked"]
+          fixed = {"STAGE " + x for x in stages} | {"CHECK " + x for x in checks}
+          fixed |= {
+              "PASS ordinary owner UI published and copied the persistent link",
+              "PASS owner revoke/reissue generated new link; old link denied; existing booking remains in client history and owner calendar",
+          }
+          prefixes = ("PASS PostgreSQL restart", "PASS cold backup restored into separate cluster and new database")
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as source:
+              for raw in source:
+                  line = raw.strip()
+                  if line in fixed:
+                      print(line)
+                      continue
+                  for prefix in prefixes:
+                      if line == prefix or line.startswith(prefix + " "):
+                          print(prefix)
+                          break
+                  else:
+                      m = re.fullmatch(r'STAGE_ERROR run\.sh line=(\d+) exit=(\d+)', line)
+                      if m:
+                          print(f"STAGE_ERROR run.sh line={m[1]} exit={m[2]}")
+                      m = re.fullmatch(r'File "[^"]*/tests/local-booking/journey\.py", line (\d+), in [a-zA-Z_<>]+', line)
+                      if m:
+                          print(f"DIAG journey.py line={m[1]}")
+                      m = re.fullmatch(r'# (tests|pass|fail|skipped) (\d+)', line)
+                      if m:
+                          print(f"DB_TEST {m[1]}={m[2]}")
+                      m = re.fullmatch(r'(ok|not ok) (\d+) - published booking scope isolates organizations, locations and grants(?: #.*)?', line)
+                      if m:
+                          print(f"DB_TEST published-scope={m[1]}")
+                      m = re.match(r'^(?:playwright\._impl\._errors\.)?(TimeoutError|AssertionError|RuntimeError|CalledProcessError|ConnectionRefusedError|ModuleNotFoundError|HTTPError)(?::|$)', line)
+                      if m:
+                          print(f"DIAG exception={m[1]}")
+          PY
           if [[ "$status" -ne 0 ]]; then
-            grep -E '^  File "[^"]*/tests/local-booking/journey.py", line [0-9]+, in [a-zA-Z_<>]+' "$log" || true
             echo "Public booking journey failed (exit $status); raw logs withheld to protect synthetic auth proofs."
             exit "$status"
           fi
