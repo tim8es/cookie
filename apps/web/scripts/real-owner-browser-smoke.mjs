@@ -1452,12 +1452,29 @@ async function main() {
     }
     await viewport(cdp,375,812);
     const weekReadCount=responses.filter(r=>r.path.endsWith("/shift-plans")||r.path.endsWith("/staging-shift-publication")).length;
+    await requireDom(cdp,"mobile date initially collapsed",
+      "document.querySelector('.week-date-toggle')?.getAttribute('aria-expanded')==='false' && !document.querySelector('.schedule-week input[type=date]').checkVisibility()");
+    await evaluate(cdp,"document.querySelector('.week-date-toggle').focus()");
+    for (const type of ["keyDown","keyUp"]) await cdp.send("Input.dispatchKeyEvent",{type,key:"Enter",code:"Enter",windowsVirtualKeyCode:13,...(type==="keyDown"?{text:"\r",unmodifiedText:"\r"}:{})});
+    await requireDom(cdp,"mobile date available by keyboard",
+      "document.querySelector('.week-date-toggle')?.getAttribute('aria-expanded')==='true' && document.querySelector('.schedule-week input[type=date]').checkVisibility()");
     await fill(cdp,".schedule-week input[type=date]",date,"change");
+    await evaluate(cdp,"document.querySelector('.week-date-toggle').click()");
     await requireDom(cdp,"published shift visible in branch-local week",
       "!!document.querySelector('.week-mobile [data-week-date="+JSON.stringify(date)+"] [data-week-state=published]')");
     for(const [width,height] of [[320,568],[375,812],[768,900],[1366,900],[1440,900]]) {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"RC9.4 week grid "+width+"px");
+      await requireDom(cdp,"date controls adapt to width "+width,`(()=>{
+        const input=document.querySelector('.schedule-week input[type=date]'), toggle=document.querySelector('.week-date-toggle');
+        if(!input||!toggle)return false;
+        if(${width>=768})return input.checkVisibility()&&!toggle.checkVisibility();
+        const selects=[...document.querySelectorAll('.schedule-week .schedule-directory > .field select')];
+        if(selects.length!==2||!selects.every(e=>e.checkVisibility()))return false;
+        const a=selects[0].getBoundingClientRect(),b=selects[1].getBoundingClientRect();
+        return toggle.checkVisibility()&&!input.checkVisibility()&&toggle.getBoundingClientRect().height>=44&&
+          a.height>=44&&b.height>=44&&Math.abs(a.top-b.top)<=2&&a.right<=b.left;
+      })()`);
       const grid=await evaluate(cdp,`(()=>{
         const desktop=document.querySelector('.week-desktop');
         const mobile=document.querySelector('.week-mobile');

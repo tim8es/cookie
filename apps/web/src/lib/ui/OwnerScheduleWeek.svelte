@@ -2,6 +2,7 @@
   import type { Snippet } from "svelte";
   import ActionButton from "../components/rhythm/ActionButton.svelte";
   import Avatar from "../components/rhythm/Avatar.svelte";
+  import { Button } from "../components/ui/button/index.js";
   import { Input } from "../components/ui/input/index.js";
   import { projectScheduleWeek, scheduleMonday, shiftCivilDate, type ScheduleShift } from "../schedule-week";
   import { validPreviewDate } from "../slot-preview-validation";
@@ -15,6 +16,7 @@
   export let displayTime: (instant: string, locationId: string) => string;
 
   let anchor = new Date().toISOString().slice(0, 10);
+  let dateExpanded = false;
   $: week = projectScheduleWeek(anchor, shifts, zones);
   $: monday = scheduleMonday(anchor);
   $: sunday = shiftCivilDate(monday, 6);
@@ -57,11 +59,25 @@
     <div class="week-controls">
       <ActionButton label="Предыдущая неделя" onclick={() => changeWeek(-1)} disabled={monday <= "1900-01-07"}>‹</ActionButton>
       <div class="week-range">
-        <h2>{weekRange}</h2>
-        <small>{weekYear}</small>
+        <h2 class="week-range-static">{weekRange}</h2>
+        <small class="week-range-static">{weekYear}</small>
+        <Button
+          type="button"
+          variant="outline"
+          class="rhythm-action rhythm-action--secondary week-date-toggle"
+          aria-label={"Выбрать дату недели: " + weekRange + " " + weekYear}
+          aria-expanded={dateExpanded}
+          aria-controls="week-date-field"
+          onclick={() => dateExpanded = !dateExpanded}
+        >
+          <span>
+            {weekRange}
+            <small>{weekYear} <span aria-hidden="true">⌄</span></small>
+          </span>
+        </Button>
       </div>
       <ActionButton label="Следующая неделя" onclick={() => changeWeek(1)} disabled={monday >= "2099-12-18"}>›</ActionButton>
-      <label class="field">Дата недели
+      <label id="week-date-field" class="field" class:week-date-collapsed={!dateExpanded}>Дата недели
         <Input type="date" value={anchor} min="1900-01-01" max="2099-12-24"
           onchange={(event) => chooseDate(event.currentTarget.value)} />
       </label>
@@ -164,6 +180,18 @@
   .week-filters { flex: 1 1 348px; min-width: 0; }
   @media (max-width: 1100px) {
     .week-controls, .week-filters { flex-basis: 100%; }
+  }
+  .week-range :global(.week-date-toggle) { display: none; }
+  @media (max-width: 767px) {
+    .week-range .week-range-static { display: none; }
+    .week-range :global(.week-date-toggle) {
+      display: inline-flex; width: 100%; min-width: 0;
+      min-height: var(--rhythm-control-height); height: auto; padding: 4px 6px;
+      white-space: normal; overflow-wrap: anywhere;
+      font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums;
+    }
+    .week-controls .field.week-date-collapsed { display: none; }
+    .schedule-week > .owner-form-note { padding: 8px 10px; margin: 8px 0; line-height: 1.4; }
   }
   .week-desktop {
     display: none;
