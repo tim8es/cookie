@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readOwnBookings } from "./staging-customer-history-api";
+import { readOwnBookings, readBookingCapability } from "./staging-customer-history-api";
 
 const session = {
   tenantId: "11111111-1111-4111-8111-111111111111",
@@ -35,6 +35,36 @@ test("own history uses exact bearer and no customer input", async () => {
     bookings: [row],
     hasMore: false,
   });
+});
+
+test("one booking capability GET reads both independent states", async () => {
+  let calls = 0;
+  const fetcher: typeof fetch = async (url, init) => {
+    calls++;
+    assert.equal(url, "/v1/organizations/" + session.tenantId +
+      "/staging-customer-bookings/" + row.bookingId + "/capability");
+    assert.equal(init?.method, "GET");
+    assert.equal(init?.cache, "no-store");
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer " + session.accessToken);
+    return Response.json({ cancellation: "legacy", reschedule: "within-deadline" });
+  };
+  assert.deepEqual(await readBookingCapability(session, row.bookingId, fetcher),
+    { cancellation: "legacy", reschedule: "within-deadline" });
+  assert.equal(calls, 1);
+  for (const state of ["no-rule", "deadline-passed", "not-confirmed", "not-permitted"]) {
+    assert.deepEqual(await readBookingCapability(session, row.bookingId,
+      async () => Response.json({ cancellation: state, reschedule: state })),
+      { cancellation: state, reschedule: state });
+  }
+});
+test("capability fails closed on bad response and unavailable endpoint", async () => {
+  for (const status of [401, 403, 404, 503])
+    await assert.rejects(readBookingCapability(session, row.bookingId,
+      async () => Response.json({}, { status })), status < 404 ? /unauthorized/ : /unavailable/);
+  await assert.rejects(readBookingCapability(session, row.bookingId,
+    async () => Response.json({ cancellation: "unknown", reschedule: "within-deadline" })), /unavailable/);
+  await assert.rejects(readBookingCapability(session, row.bookingId,
+    async () => { throw Error("offline"); }), /unavailable/);
 });
 
 test("malformed history cannot be rendered", async () => {

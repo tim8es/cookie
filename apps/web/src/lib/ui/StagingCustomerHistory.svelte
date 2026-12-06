@@ -8,7 +8,9 @@
   import { cancelOwnBooking, readCancellationCutoff, CancellationError } from "../staging-customer-cancellation-api";
   import { rescheduleOwnBooking, readRescheduleCutoff, readRescheduleSlots, CustomerRescheduleError, type CustomerRescheduleSlots } from "../staging-customer-reschedule-api";
   import type { VerifiedCustomerSession } from "../owner-auth";
-  import { readOwnBookings, CustomerHistoryError, type OwnBookingHistory, type OwnBooking, type CustomerBookingStatus } from "../staging-customer-history-api";
+  import { readOwnBookings, CustomerHistoryError, readBookingCapability, type BookingCapability, type BookingCapabilityState, type OwnBookingHistory, type OwnBooking, type CustomerBookingStatus } from "../staging-customer-history-api";
+
+  const snapshotMode = import.meta.env.MODE === "booking-policy-staging";
 
   export let session: VerifiedCustomerSession;
   export let onUnauthorized: () => void;
@@ -43,6 +45,50 @@
   let message = "";
   let filter: HistoryFilter = "all";
   let selectedBookingId: string | null = null;
+  let capability: { bookingId: string; session: VerifiedCustomerSession; value: BookingCapability } | null = null;
+  let capabilityGeneration = 0;
+  let capabilityLoading = false;
+  let capabilityError = false;
+  $: selectedCapability = capability?.session === session && capability.bookingId === selectedBookingId
+    ? capability.value : null;
+
+  function resetCapability(): void {
+    capabilityGeneration++;
+    capability = null;
+    capabilityLoading = false;
+    capabilityError = false;
+  }
+  async function loadCapability(id: string): Promise<void> {
+    const version = ++capabilityGeneration;
+    const owner = session;
+    const current = () => mounted && version === capabilityGeneration &&
+      selectedBookingId === id && session === owner;
+    capabilityLoading = true;
+    try {
+      const value = await readBookingCapability(owner, id);
+      if (current()) capability = { bookingId: id, session: owner, value };
+    } catch (error) {
+      if (!current()) return;
+      capabilityError = true;
+      if (error instanceof CustomerHistoryError && error.reason === "unauthorized") {
+        data = null; onHistory(null); onUnauthorized();
+      }
+    } finally {
+      if (current()) capabilityLoading = false;
+    }
+  }
+  function allowed(id: string, action: keyof BookingCapability): boolean {
+    return capability?.session === session && capability.bookingId === id &&
+      selectedBookingId === id && capability.value[action] === "within-deadline";
+  }
+  const policyLabels: Record<BookingCapabilityState, string> = {
+    "within-deadline": "Действие доступно к подготовке.",
+    legacy: "Для записи не сохранены условия. Обратитесь в салон.",
+    "no-rule": "Самостоятельное действие не настроено. Обратитесь в салон.",
+    "deadline-passed": "Срок самостоятельного действия истёк. Обратитесь в салон.",
+    "not-confirmed": "Запись больше не подтверждена. Обновите список.",
+    "not-permitted": "Действие недоступно для текущего сеанса.",
+  };
   let historyHeading: HTMLHeadingElement | undefined;
   export function focusHistory(): void {
     historyHeading?.focus();
@@ -50,6 +96,10 @@
   function toggleBooking(id: string): void {
     if (busy || cancellationBusy || moveBusy || pending || moveBookingId || movePending) return;
     selectedBookingId = selectedBookingId === id ? null : id;
+    if (snapshotMode) {
+      resetCapability();
+      if (selectedBookingId) void loadCapability(selectedBookingId);
+    }
   }
   $: mutationPending = cancellationBusy || moveBusy || !!pending || !!moveBookingId || !!movePending;
   $: filterLocked = busy || mutationPending;
@@ -74,6 +124,7 @@
     if (id === "all" || id === "confirmed" || id === "cancelled") {
       filter = id;
       selectedBookingId = null;
+      if (snapshotMode) resetCapability();
     }
   }
   const historyClocks = new Map<string, Intl.DateTimeFormat>();
@@ -131,7 +182,7 @@
     }
   }
   function startMove(booking: OwnBooking): void {
-    if (creationUnresolved || !canStartHistoryMutation() || busy || moveBusy || cancellationBusy || pending || movePending || moveCutoff === null || !booking.timeZone)
+    if (creationUnresolved || !canStartHistoryMutation() || busy || moveBusy || cancellationBusy || pending || movePending || (snapshotMode ? !allowed(booking.bookingId, "reschedule") : moveCutoff === null) || !booking.timeZone)
       return;
     moveGeneration++;
     moveBookingId = booking.bookingId;
@@ -190,7 +241,7 @@
     } finally { if (mounted) moveBusy = false; }
   }
   function selectCancellation(bookingId: string): void {
-    if (creationUnresolved || !canStartHistoryMutation() || pending || cancellationBusy || busy || cutoff === null || moveBusy || movePending || moveBookingId) return;
+    if (creationUnresolved || !canStartHistoryMutation() || pending || cancellationBusy || busy || (snapshotMode ? !allowed(bookingId, "cancellation") : cutoff === null) || moveBusy || movePending || moveBookingId) return;
     pending = { bookingId, key: globalThis.crypto.randomUUID() };
     uncertain = false; message = "";
   }
@@ -236,6 +287,10 @@
 
   async function refresh(): Promise<void> {
     const version = ++generation;
+    if (snapshotMode) {
+      resetCapability();
+      selectedBookingId = null;
+    }
     data = null;
     onHistory(null);
     cutoff = null;
@@ -260,6 +315,7 @@
         message = "В списке сервера запись отменена клиентом.";
       }
       onHistory(result);
+      if (snapshotMode) return;
       const [cancelPolicy, movePolicy] = await Promise.all([
         readCancellationCutoff(session), readRescheduleCutoff(session),
       ]);
@@ -296,7 +352,7 @@
     const amount = BigInt(value);
     return priceFormatter.format(amount / 100n) + "," + String(amount % 100n).padStart(2, "0") + " ₽";
   }
-  onMount(() => { void refresh(); return () => { mounted = false; generation++; moveGeneration++; }; });
+  onMount(() => { void refresh(); return () => { mounted = false; generation++; moveGeneration++; capabilityGeneration++; }; });
 </script>
 
 <section class="card" aria-label="Мои записи">
@@ -354,6 +410,14 @@
               <h3>Управление визитом</h3>
               {#if booking.status !== "Confirmed"}
                 <p>Запись имеет статус «{statuses[booking.status]}». Отмена и перенос недоступны.</p>
+              {:else if snapshotMode}
+                {#if capabilityLoading}<p role="status">Проверяем условия записи…</p>
+                {:else if capabilityError}<p role="alert">Не удалось проверить условия. Закройте и откройте запись снова.</p>
+                {:else if selectedCapability}
+                  <p>Отмена: {policyLabels[selectedCapability.cancellation]}</p>
+                  <p>Перенос: {policyLabels[selectedCapability.reschedule]}</p>
+                  {#if !booking.timeZone}<p>Часовой пояс филиала не задан; перенос недоступен.</p>{/if}
+                {/if}
               {:else}
                 {#if cutoff === null}
                   <p>Отмена недоступна в текущем контуре.</p>
@@ -372,10 +436,10 @@
               <Button type="button" disabled={cancellationBusy} onclick={() => void confirmCancellation()}>Подтвердить отмену</Button>
               <Button type="button" variant="outline" disabled={cancellationBusy} onclick={() => { pending = null; }}>Оставить запись</Button>
             {:else}
-              {#if cutoff !== null && booking.status === "Confirmed" && Date.parse(booking.startAt) > Date.now() + cutoff * 60000}
+              {#if booking.status === "Confirmed" && (snapshotMode ? selectedCapability?.cancellation === "within-deadline" : cutoff !== null && Date.parse(booking.startAt) > Date.now() + cutoff * 60000)}
                 <Button type="button" variant="outline" disabled={creationUnresolved || !!pending || cancellationBusy || !!moveBookingId || moveBusy} onclick={() => selectCancellation(booking.bookingId)}>Отменить запись</Button>
               {/if}
-              {#if moveCutoff !== null && booking.status === "Confirmed" && booking.timeZone && Date.parse(booking.startAt) > Date.now() + moveCutoff * 60000}
+              {#if booking.status === "Confirmed" && booking.timeZone && (snapshotMode ? selectedCapability?.reschedule === "within-deadline" : moveCutoff !== null && Date.parse(booking.startAt) > Date.now() + moveCutoff * 60000)}
                 {#if moveBookingId === booking.bookingId}
                   <label class="field">Дата филиала ({moveTimeZone})
                     <input type="date" value={moveDate} disabled={moveBusy || !!movePending || moveSlotsBusy}
@@ -421,7 +485,11 @@
     </ThemeScope>
   {/if}
   <p class="owner-form-note">Статусы в списке отображаются на момент последнего обновления с сервера.</p>
+  {#if snapshotMode}
+    <p class="owner-form-note">Условия проверяются при открытии записи. Слоты предварительные; отмену и перенос повторно проверяет сервер.</p>
+  {:else}
   <p class="owner-form-note">{cutoff === null ? "Отмена в тестовом режиме недоступна." : "Отмена проверяется сервером; тестовый срок — до начала записи более чем " + cutoff + " мин."} {moveCutoff === null ? "Перенос в тестовом режиме недоступен." : "Перенос проверяется сервером; отдельный тестовый срок — более " + moveCutoff + " мин. до начала."} Перенос выбирается из предварительно доступных серверных слотов во времени филиала (с UTC-смещением для неоднозначных часов); подтверждение и проверка конфликтов выполняются сервером. Настройки политики владельца пока не подключены. Названия услуг, филиала и мастера — текущие данные каталога.</p>
+  {/if}
 </section>
 
 <style>
