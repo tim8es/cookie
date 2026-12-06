@@ -142,3 +142,160 @@ h1,h2,h3 { color: var(--cookie-ink); letter-spacing: -.035em; }
 .week-heading.today strong { background: #52355e; color: white; }
 .week-heading.today small { color: #5a4066; }
 
+/* RC9.4: verified owner navigation only. No new route or account action.
+   The B-03 work surface is scoped to its current navigation destination. */
+.app-shell.verified-owner-shell .owner-nav-group {
+  display: none;
+}
+@media (min-width: 951px) {
+  .app-shell.verified-owner-shell .sidebar.real-owner-nav {
+    padding: 20px 13px 16px;
+    gap: 20px;
+    border-inline-end: 0;
+    height: 100dvh;
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .brand {
+    flex-shrink: 0;
+    padding: 0 8px 0;
+    gap: 5px;
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .brand strong {
+    font-size: 32px;
+    font-weight: 760;
+    letter-spacing: -.095em;
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .brand :is(small, .brand-dot) {
+    display: none;
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .brand-seal {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    width: 18px;
+    height: 16px;
+    background: transparent;
+    transform: rotate(-10deg);
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .brand-seal i {
+    position: static;
+    flex: none;
+    width: 3px;
+    height: 7px;
+    border-radius: 3px;
+    background: var(--rhythm-brand);
+    transform: none;
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .brand-seal i:nth-child(2) { height: 12px; background: #916681; }
+  .verified-owner-shell .sidebar.real-owner-nav .brand-seal i:nth-child(3) { height: 16px; background: #bd7562; }
+  .verified-owner-shell .sidebar.real-owner-nav .brand-seal i:nth-child(4) { height: 9px; background: #bd7562; }
+  .verified-owner-shell .sidebar .owner-account-card {
+    margin: 0;
+    padding: 0;
+  }
+  .verified-owner-shell .owner-account-card .rhythm-popover-trigger {
+    min-height: 72px;
+    border-radius: 13px;
+    background: #fbf9f6;
+    border-color: var(--cookie-border);
+    padding: 10px 9px;
+  }
+  .verified-owner-shell .owner-account-card .rhythm-popover-trigger[aria-expanded="true"],
+  .verified-owner-shell .owner-account-card .rhythm-popover-trigger:hover {
+    background: var(--rhythm-selected);
+    border-color: var(--rhythm-line);
+  }
+  .app-shell.verified-owner-shell .owner-nav-group {
+    display: block;
+    flex-shrink: 0;
+    padding: 12px 9px 3px;
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: var(--rhythm-muted);
+  }
+  .app-shell.verified-owner-shell .owner-nav-group:first-child { padding-top: 0; }
+  .verified-owner-shell .sidebar.real-owner-nav .nav-links {
+    padding: 0 2px 4px;
+    gap: 3px;
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .nav-links button {
+    min-height: 38px;
+    padding: 8px 11px;
+    gap: 10px;
+    line-height: 1.25;
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .nav-links button.active {
+    background: #eae5e9;
+    color: var(--rhythm-on-selected);
+    font-weight: 650;
+  }
+  .verified-owner-shell:has(.real-owner-nav .nav-links [data-screen="home"][aria-current="page"]) .main-area {
+    margin: 8px 8px 8px 0;
+    min-height: calc(100vh - 16px);
+    min-width: 0;
+    border: 1px solid #ded5d8;
+    border-radius: 19px;
+    background: #fcfaf7;
+    box-shadow: 0 1px 4px #32223508;
+  }
+  .verified-owner-shell:has(.real-owner-nav .nav-links [data-screen="home"][aria-current="page"]) .content {
+    padding: 18px clamp(16px, 2.3vw, 32px) 40px;
+  }
+}
+@media (max-width: 680px) {
+  /* B-03: classic scrollbars reduce the layout viewport below 320px. */
+  body:has(.verified-owner-shell .owner-day-overview) { min-width: 0; }
+  /* RC9.4 uses the page identity, not a separate mobile logo strip. */
+  .app-shell.verified-owner-shell .sidebar.real-owner-nav {
+    padding: 0;
+    border: 0;
+  }
+  .app-shell.verified-owner-shell .sidebar.real-owner-nav .brand { display: none; }
+  .verified-owner-shell:has(.real-owner-nav .mobile-nav [data-screen="home"][aria-current="page"]) .content {
+    padding: 12px 14px 26px;
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .mobile-nav {
+    gap: 0;
+    padding: 7px 0 calc(7px + env(safe-area-inset-bottom, 0px));
+    box-shadow: 0 -2px 12px #33283a0a;
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .mobile-nav button {
+    min-height: 50px;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--rhythm-muted);
+    background: transparent;
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .mobile-nav button.active {
+    background: transparent;
+    color: var(--rhythm-on-selected);
+    font-weight: 660;
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .mobile-nav button.active > svg {
+    background: var(--rhythm-selected);
+    border-radius: 8px;
+    box-shadow: 0 0 0 5px var(--rhythm-selected);
+    stroke-width: 2.3;
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .mobile-more-panel {
+    grid-template-columns: minmax(0, 1fr);
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    gap: 4px;
+    padding: 8px;
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .mobile-more-panel > button {
+    min-height: 48px;
+    background: transparent;
+    border: 1px solid transparent;
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .mobile-more-panel > button[aria-current="page"] {
+    background: var(--rhythm-selected);
+    color: var(--rhythm-on-selected);
+  }
+  .verified-owner-shell .sidebar.real-owner-nav .mobile-more-panel .workspace-account .rhythm-popover-trigger {
+    min-height: 48px;
+    background: var(--rhythm-canvas);
+  }
+}

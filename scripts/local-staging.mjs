@@ -339,7 +339,13 @@ async function verifyDemoCalendar(cdp, example, expectedStatus) {
     rows + "?.querySelector('.status-pill')?.innerText.includes(" + JSON.stringify(expectedStatus) + ")";
   await requireDom(cdp, "demo owner calendar: " + expectedStatus, expected);
   await pressButton(cdp, "Неделя");
-  await requireDom(cdp, "same demo booking in weekly calendar", expected);
+  // Weekly mode uses VisitRow cards, not the daily schedule-summary markup.
+  const visit = rows + "?.querySelector('[data-component=VisitRow]')";
+  const weekExpected = rows + "?.querySelectorAll('[data-component=VisitRow]').length===1 && " +
+    rows + "?.querySelectorAll('.owner-week-day').length===7 && " +
+    visit + "?.innerText.includes(" + JSON.stringify(example.name) + ") && " +
+    visit + "?.innerText.includes(" + JSON.stringify(expectedStatus) + ")";
+  await requireDom(cdp, "same demo booking in weekly calendar", weekExpected);
   for (const [width, height] of [[320,568],[375,812],[1280,800]]) {
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width, height, deviceScaleFactor: 1, mobile: width < 600,

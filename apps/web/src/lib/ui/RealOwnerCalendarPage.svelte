@@ -1,11 +1,19 @@
 <script lang="ts">
   import ActionButton from "../components/rhythm/ActionButton.svelte";
   import PageHeader from "../components/rhythm/PageHeader.svelte";
+  import DateStrip from "../components/rhythm/DateStrip.svelte";
+  import Segment from "../components/rhythm/Segment.svelte";
+  import ScrollArea from "../components/rhythm/ScrollArea.svelte";
+  import MetricStrip from "../components/rhythm/MetricStrip.svelte";
+  import { calendarDateOptions, calendarWeekHeading, calendarPeriodMetrics } from "../owner-calendar-presentation";
   import { onMount, tick } from "svelte";
+  import { buildWeekDayView, type WeekDaySelection } from "../owner-calendar-week-selection";
   import { groupCalendar } from "../owner-calendar-groups";
   import { branchToday, type OwnerReads } from "../owner-reads";
   import OwnerReadPlaceholder from "./OwnerReadPlaceholder.svelte";
   import OwnerBookingDetail from "./OwnerBookingDetail.svelte";
+  import OwnerCalendarFreeWindows from "./OwnerCalendarFreeWindows.svelte";
+  import OwnerCalendarDayVisits from "./OwnerCalendarDayVisits.svelte";
   import OwnerCalendarTimeline from "./OwnerCalendarTimeline.svelte";
   import OwnerCalendarMonthView from "./OwnerCalendarMonth.svelte";
   import type { PublishedShift } from "../staging-shift-publication-api";
@@ -26,6 +34,10 @@
   let branchId = "";
   let date = "";
   let days: CalendarDays = 1;
+  let weekSelection: WeekDaySelection | null = null;
+  $: stripDate = !monthMode && days === 7 && weekSelection?.anchor === date && weekSelection.locationId === branchId
+    ? weekSelection.selectedDate
+    : date;
   let monthMode = false;
   let monthData: OwnerCalendarMonth | null = null;
   let data: OwnerCalendar | null = null;
@@ -74,6 +86,8 @@
       onOperationLock(false);
     }
   }
+
+  function getCalendarFocus(): HTMLElement | null { return calendarRoot ?? null; }
 
   function openTimelineBooking(id: string): void {
     if (!data?.entries.some((entry) => entry.id === id) || expired || loading) return;
@@ -134,7 +148,7 @@
       return;
     }
     if (lockedBookingId) return;
-    if (fromNavigation) { pendingVisit = undefined; visitNotice = ""; }
+    if (fromNavigation) { pendingVisit = undefined; visitNotice = ""; weekSelection = null; }
     const current = ++requestNumber;
     showShifts = false;
     showAvailability = false;
@@ -166,7 +180,10 @@
         if (requestNumber === current) monthData = result;
       } else {
         const result = await reads.calendar(branchId, date, days).load();
-        if (requestNumber === current) data = result;
+        if (requestNumber === current) {
+          data = result;
+          weekSelection = buildWeekDayView(result, weekSelection)?.selection ?? null;
+        }
       }
     } catch (reason) {
       if (requestNumber === current) {
@@ -192,7 +209,10 @@
     }
   }
 
-  function afterBookingChange(): void {
+  function afterBookingChange(notice?: string): void {
+    // The detail sheet unmounts on refresh, so retain its confirmed conflict
+    // in the calendar. Do not retain protected appointment fields here.
+    visitNotice = notice ?? "";
     reads.invalidateCalendars();
     void load();
   }
@@ -229,6 +249,25 @@
     void load(true);
   }
 
+  function selectPeriod(value: string): void {
+    if (lockedBookingId || expired || !["day", "week", "month"].includes(value)) return;
+    if (value === "day" && !monthMode && days === 7) date = stripDate;
+    monthMode = value === "month";
+    if (!monthMode) days = value === "week" ? 7 : 1;
+    void load(true);
+  }
+
+  function selectDate(value: string): void {
+    if (lockedBookingId || expired || value === stripDate) return;
+    if (days === 7 && !monthMode) {
+      if (loading || data?.locationId !== branchId || data.localDate !== date) return;
+      weekSelection = buildWeekDayView(data, weekSelection, value)?.selection ?? null;
+      return;
+    }
+    date = value;
+    void load(true);
+  }
+
   function today(): void {
     if (lockedBookingId) return;
     const branch = branches.find((item) => item.id === branchId);
@@ -242,7 +281,7 @@
     mounted = true;
     pendingVisit = initialVisit;
     onVisitConsumed();
-    showTimeline = window.matchMedia("(min-width: 901px)").matches;
+    showTimeline = window.matchMedia("(width > 700px)").matches;
     const timer = window.setTimeout(expire, Math.max(0, session.expiresAtUnixSeconds * 1000 - Date.now()));
     void load();
     return () => {
@@ -260,14 +299,19 @@
   {/snippet}
 </PageHeader>
 
-<section bind:this={calendarRoot} class="card owner-calendar" aria-label="Календарь записей владельца">
+<section bind:this={calendarRoot} tabindex="-1" class="card owner-calendar" class:owner-calendar-is-week={!monthMode && days === 7} aria-label="Календарь записей владельца">
   {#if branches.length}
-    <div class="owner-form-fields">
+    <div class="calendar-toolbar">
       <label class="field">Филиал
         <select value={branchId} onchange={(event) => changeBranch(event.currentTarget.value)} disabled={expired || !!lockedBookingId}>
           {#each branches as branch (branch.id)}<option value={branch.id}>{branch.displayName}</option>{/each}
         </select>
       </label>
+      <div class="calendar-move" role="group" aria-label="Навигация по датам">
+        <Button type="button" variant="outline" aria-label="Предыдущий период" onclick={() => move(-1)} disabled={expired || !!lockedBookingId}>Назад</Button>
+        <Button type="button" variant="outline" onclick={today} disabled={expired || !!lockedBookingId}>Сегодня</Button>
+        <Button type="button" variant="outline" aria-label="Следующий период" onclick={() => move(1)} disabled={expired || !!lockedBookingId}>Вперёд</Button>
+      </div>
       {#if monthMode}
         <label class="field">Месяц
           <Input type="month" value={date.slice(0, 7)} min="2000-01" max="2099-12" onchange={(event) => { if (!lockedBookingId && isCalendarMonth(event.currentTarget.value)) { date = event.currentTarget.value + "-01"; void load(true); } }} disabled={expired || !!lockedBookingId} required />
@@ -277,17 +321,21 @@
         <Input type="date" value={date} min="2000-01-01" max="2099-12-24" onchange={(event) => { if (!lockedBookingId) { date = event.currentTarget.value; void load(true); } }} disabled={expired || !!lockedBookingId} required />
       </label>
       {/if}
-      <div class="segmented" role="group" aria-label="Период календаря">
-        <Button type="button" variant={!monthMode && days === 1 ? "default" : "outline"} aria-pressed={!monthMode && days === 1} onclick={() => { if (!lockedBookingId) { monthMode = false; days = 1; void load(true); } }} disabled={expired || !!lockedBookingId}>День</Button>
-        <Button type="button" variant={!monthMode && days === 7 ? "default" : "outline"} aria-pressed={!monthMode && days === 7} onclick={() => { if (!lockedBookingId) { monthMode = false; days = 7; void load(true); } }} disabled={expired || !!lockedBookingId}>Неделя</Button>
-        <Button type="button" variant={monthMode ? "default" : "outline"} aria-pressed={monthMode} onclick={() => { if (!lockedBookingId) { monthMode = true; void load(true); } }} disabled={expired || !!lockedBookingId}>Месяц</Button>
-      </div>
-      <div class="calendar-move" role="group" aria-label="Навигация по датам">
-        <Button type="button" variant="outline" aria-label="Предыдущий период" onclick={() => move(-1)} disabled={expired || !!lockedBookingId}>Назад</Button>
-        <Button type="button" variant="outline" onclick={today} disabled={expired || !!lockedBookingId}>Сегодня</Button>
-        <Button type="button" variant="outline" aria-label="Следующий период" onclick={() => move(1)} disabled={expired || !!lockedBookingId}>Вперёд</Button>
-      </div>
+      <Segment label="Период календаря"
+        options={[
+          { id: "day", label: "День", disabled: expired || !!lockedBookingId },
+          { id: "week", label: "Неделя", disabled: expired || !!lockedBookingId },
+          { id: "month", label: "Месяц", disabled: expired || !!lockedBookingId },
+        ]}
+        selected={monthMode ? "month" : days === 7 ? "week" : "day"} onSelect={selectPeriod} />
     </div>
+    {#if !monthMode && date}
+      <div class="calendar-date-strip">
+        <DateStrip label={days === 7 ? "Выбор дня недели" : "Выбор дня"}
+          days={calendarDateOptions(date, days === 7, expired || !!lockedBookingId || (days === 7 && !data))}
+          selected={stripDate} onSelect={selectDate} />
+      </div>
+    {/if}
   {/if}
   {#if visitNotice}<p role="status" class="owner-form-note">{visitNotice}</p>{/if}
   {#if lockedBookingId}
@@ -302,86 +350,124 @@
   {:else if monthData}
     <OwnerCalendarMonthView data={monthData} selectedDate={date} onDay={openMonthDay} />
   {:else if data}
-    <p>Часовой пояс: {data.timeZone}. Записей: {data.entries.length}.</p>
-    {#if data.days === 1 && data.rangeStartAt && data.rangeEndAt && (data.entries.length || publishedShifts.length)}
-        <Button type="button" variant="outline" class="owner-timeline-toggle" aria-expanded={showTimeline} onclick={() => { showTimeline = !showTimeline; }}>
-          {showTimeline ? "Скрыть сетку" : "Показать сетку"}
+    {#if !monthMode && !loading && !expired && data.days === days && data.locationId === branchId && data.localDate === date}
+      <MetricStrip label={days === 7 ? "Показатели недели филиала" : "Показатели дня филиала"}
+        storageKey={"kuki:owner:calendar:metrics:" + session.tenantId}
+        items={calendarPeriodMetrics(data)} />
+      <p class="owner-form-note">Только подтверждённые записи за выбранный период; длительность услуг в его границах, без буфера. Мастера с записями — не все доступные мастера.</p>
+    {/if}
+    <p>Часовой пояс: {data.timeZone}. Записей: {data.entries.length} (все статусы).</p>
+    <div class="calendar-content-split" class:day-with-rail={data.days === days && !monthMode && data.locationId === branchId && data.localDate === date && !loading && !expired}>
+      <div class="calendar-content-main">
+      {#if data.days === 1 && data.rangeStartAt && data.rangeEndAt && (data.entries.length || publishedShifts.length)}
+          <Button type="button" variant="outline" class="owner-timeline-toggle" aria-expanded={showTimeline} onclick={() => { showTimeline = !showTimeline; }}>
+            {showTimeline ? "Скрыть сетку" : "Показать сетку"}
+          </Button>
+          {#if showTimeline}
+            <OwnerCalendarTimeline {data} {publishedShifts} {shiftStaffNames} onOpen={openTimelineBooking} />
+          {/if}
+        {/if}
+      {#if !data.entries.length}
+        <div class="empty-mini"><strong>За выбранный период записей нет</strong><p>Это не означает, что всё время доступно для бронирования.</p></div>
+      {/if}
+      {#if data.days === 7}
+        <ScrollArea axis="x" label="Записи за выбранный период" className="owner-week-scroll">
+          <div class="owner-calendar-week">
+            {#each groups as group (group.id)}
+              <section class="owner-week-day" aria-label={group.label}>
+                <h3>{calendarWeekHeading(group.id)}</h3>
+                {#each group.entries as item (item.id)}
+                  {#key session}
+                    {#key data.locationId + "/" + data.localDate + "/" + data.days}
+                      <OwnerBookingDetail {session} {getCalendarFocus} fetcher={reads.fetch} locationId={data.locationId} bookingId={item.id}
+                        disabled={loading || expired} mutationBlocked={!!lockedBookingId && lockedBookingId !== item.id}
+                        tryLock={() => tryLock(item.id)} releaseLock={() => releaseLock(item.id)} onChanged={afterBookingChange}
+                        calendarVisit={{
+                          title: item.serviceName,
+                          subtitle: item.staffName,
+                          time: (calendarClock?.format(new Date(item.startAt)) ?? "") + " — " + (calendarClock?.format(new Date(item.endAt)) ?? ""),
+                          status: statusNames[item.status],
+                          amountLabel: prices.format(Number(item.priceKopecks) / 100),
+                        }} />
+                    {/key}
+                  {/key}
+                {:else}
+                  <p class="owner-form-note">Нет записей</p>
+                {/each}
+              </section>
+            {/each}
+          </div>
+        </ScrollArea>
+      {:else if data.entries.length}
+        <div class="list-items owner-calendar-groups" aria-label="Записи за выбранный период">
+          {#each groups as group (group.id)}
+            <section class="owner-calendar-group">
+              <h3>{group.label}</h3>
+              {#each group.entries as item (item.id)}
+            <div class="schedule-summary">
+              <div>
+                <strong>{item.serviceName}</strong>
+                <p>{item.staffName}</p>
+                <p>{calendarClock?.format(new Date(item.startAt))} — {calendarClock?.format(new Date(item.endAt))}</p>
+                <p>{prices.format(Number(item.priceKopecks) / 100)}</p>
+                <span class="status-pill">{statusNames[item.status]}</span>
+                {#key session}
+                  {#key data.locationId + "/" + data.localDate + "/" + data.days}
+                    <OwnerBookingDetail {session} {getCalendarFocus} fetcher={reads.fetch} locationId={data.locationId} bookingId={item.id} disabled={loading || expired} mutationBlocked={!!lockedBookingId && lockedBookingId !== item.id} tryLock={() => tryLock(item.id)} releaseLock={() => releaseLock(item.id)} onChanged={afterBookingChange} />
+                  {/key}
+                {/key}
+              </div>
+            </div>
+              {:else}
+                <p class="owner-form-note">Нет записей</p>
+              {/each}
+            </section>
+          {/each}
+        </div>
+      {/if}
+      {#if data.rangeStartAt && data.rangeEndAt}
+        <Button type="button" variant="outline" aria-expanded={showShifts} onclick={toggleShifts} disabled={expired}>
+          {showShifts ? "Скрыть рабочие смены" : "Показать рабочие смены"}
         </Button>
-        {#if showTimeline}
-          <OwnerCalendarTimeline {data} {publishedShifts} {shiftStaffNames} onOpen={openTimelineBooking} />
+        {#if showShifts}
+          {#await import("./OwnerCalendarShifts.svelte")}
+            <OwnerReadPlaceholder label="Загружаем раздел смен…" />
+          {:then module}
+            <svelte:component this={module.default} {session} {reads} {data} onSnapshot={receiveShifts} />
+          {:catch}
+            <p role="alert">Не удалось открыть раздел смен. Сверните и откройте его повторно.</p>
+          {/await}
         {/if}
       {/if}
-    {#if !data.entries.length}
-      <div class="empty-mini"><strong>За выбранный период записей нет</strong><p>Это не означает, что всё время доступно для бронирования.</p></div>
-    {/if}
-    {#if data.entries.length || data.days === 7}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to focus the labelled scroll region, including an empty week.) -->
-      <div
-        class="list-items owner-calendar-groups"
-        class:owner-calendar-week={data.days === 7}
-        role={data.days === 7 ? "region" : undefined}
-        aria-label="Записи за выбранный период"
-        tabindex={data.days === 7 ? 0 : undefined}
-      >
-        {#each groups as group (group.id)}
-          <section class="owner-calendar-group">
-            <h3>{group.label}</h3>
-            {#each group.entries as item (item.id)}
-          <div class="schedule-summary">
-            <div>
-              <strong>{item.serviceName}</strong>
-              <p>{item.staffName}</p>
-              <p>{calendarClock?.format(new Date(item.startAt))} — {calendarClock?.format(new Date(item.endAt))}</p>
-              <p>{prices.format(Number(item.priceKopecks) / 100)}</p>
-              <span class="status-pill">{statusNames[item.status]}</span>
-              {#key session}
-                {#key data.locationId + "/" + data.localDate + "/" + data.days}
-                  <OwnerBookingDetail {session} fetcher={reads.fetch} locationId={data.locationId} bookingId={item.id} disabled={loading || expired} mutationBlocked={!!lockedBookingId && lockedBookingId !== item.id} tryLock={() => tryLock(item.id)} releaseLock={() => releaseLock(item.id)} onChanged={afterBookingChange} />
-                {/key}
-              {/key}
-            </div>
-          </div>
-            {:else}
-              <p class="owner-form-note">Нет записей</p>
-            {/each}
-          </section>
-        {/each}
       </div>
-    {/if}
-    {#if data.rangeStartAt && data.rangeEndAt}
-      <Button type="button" variant="outline" aria-expanded={showShifts} onclick={toggleShifts} disabled={expired}>
-        {showShifts ? "Скрыть рабочие смены" : "Показать рабочие смены"}
-      </Button>
-      {#if showShifts}
-        {#await import("./OwnerCalendarShifts.svelte")}
-          <OwnerReadPlaceholder label="Загружаем раздел смен…" />
-        {:then module}
-          <svelte:component this={module.default} {session} {reads} {data} onSnapshot={receiveShifts} />
-        {:catch}
-          <p role="alert">Не удалось открыть раздел смен. Сверните и откройте его повторно.</p>
-        {/await}
+      {#if data.days === days && !monthMode && !loading && !expired}
+        <div class="calendar-inspector">
+          <OwnerCalendarDayVisits {data} locationId={branchId} localDate={stripDate} onOpen={openTimelineBooking} />
+          {#if data.locationId === branchId && data.localDate === date}
+            <OwnerCalendarFreeWindows {data} {session} {reads} locations={branches}
+              open={showAvailability} disabled={expired || !!lockedBookingId}
+              onToggle={() => { if (!lockedBookingId) showAvailability = !showAvailability; }} />
+          {/if}
+        </div>
       {/if}
-    {/if}
-    {#if data.days === 1}
-      <Button type="button" variant="outline" aria-expanded={showAvailability} disabled={expired || !!lockedBookingId}
-        onclick={() => { if (!lockedBookingId) showAvailability = !showAvailability; }}>
-        {showAvailability ? "Скрыть доступные интервалы" : "Проверить доступные интервалы"}
-      </Button>
-      {#if showAvailability}
-        {#await import("./OwnerCalendarAvailability.svelte")}
-          <OwnerReadPlaceholder label="Загружаем раздел доступности…" />
-        {:then module}
-          <svelte:component this={module.default} {session} {reads} {data} locations={branches} />
-        {:catch}
-          <p role="alert">Не удалось открыть раздел доступности. Сверните и откройте его повторно.</p>
-        {/await}
-      {/if}
-    {/if}
+    </div>
     <p class="owner-form-note">Стоимость сохранена при бронировании. Названия услуг и мастеров — из текущего справочника.</p>
   {/if}
 </section>
 
 <style>
+  .calendar-content-split, .calendar-content-main { display: contents; }
+  .calendar-inspector { display: grid; min-width: 0; gap: 16px; }
+  @media (min-width: 1100px) {
+    .calendar-content-split.day-with-rail {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(235px, 280px);
+      gap: 18px;
+      align-items: start;
+    }
+    .day-with-rail > .calendar-content-main { display: grid; min-width: 0; gap: 12px; }
+  }
+
   .owner-calendar {
     min-width: 0;
     max-width: 100%;
@@ -398,19 +484,40 @@
     max-width: 100%;
     box-sizing: border-box;
   }
-  .owner-calendar .calendar-move,
-  .owner-calendar .segmented {
+  .calendar-toolbar {
+    display: flex;
+    align-items: end;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding-block-end: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .owner-calendar .calendar-toolbar .field {
+    flex: 1 1 150px;
+    width: auto;
+  }
+  .calendar-move {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 4px;
     min-width: 0;
     max-width: 100%;
   }
-  .owner-calendar .calendar-move :global(button),
-  .owner-calendar .segmented :global(button) {
-    flex: 1 1 auto;
-    min-width: 0;
+  .calendar-move :global(button) {
+    min-height: 44px;
     max-width: 100%;
+  }
+  .calendar-date-strip {
+    padding-block: 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .calendar-date-strip :global(.rhythm-date-strip) {
+    grid-auto-columns: minmax(44px, 1fr);
+    gap: 4px;
+  }
+  .calendar-date-strip :global(.rhythm-day) {
+    min-width: 44px;
+    padding-inline: 2px;
   }
   .owner-calendar-groups {
     display: grid;
@@ -429,18 +536,77 @@
     font-size: 1rem;
     overflow-wrap: anywhere;
   }
-  @media (min-width: 901px) {
+  .owner-calendar-week {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    min-width: 0;
+  }
+  .owner-week-day {
+    display: grid;
+    align-content: start;
+    gap: 6px;
+    min-width: 0;
+    padding: 12px 7px;
+    border-block-end: 1px solid var(--border);
+  }
+  .owner-week-day h3 {
+    margin: 0;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  @media (width > 700px) {
     .owner-calendar-week {
-      grid-template-columns: repeat(7, minmax(168px, 1fr));
+      grid-template-columns: repeat(7, minmax(146px, 1fr));
       grid-auto-flow: column;
-      grid-auto-columns: minmax(168px, 1fr);
-      overflow-x: auto;
-      overscroll-behavior-inline: contain;
+      grid-auto-columns: minmax(146px, 1fr);
+    }
+    .owner-week-day {
+      min-height: 180px;
+      border-inline-start: 1px solid var(--border);
     }
   }
-  .owner-calendar-week:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
   @media (max-width: 900px) {
     .owner-calendar-groups { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 600px) {
+    .owner-calendar-is-week {
+      padding: 12px;
+    }
+    .owner-calendar-is-week .calendar-toolbar {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      align-items: end;
+    }
+    .owner-calendar-is-week .calendar-toolbar .field {
+      grid-row: 1;
+      margin: 0;
+      gap: 4px;
+    }
+    .owner-calendar-is-week .calendar-move {
+      display: grid;
+      grid-column: 1 / -1;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .owner-calendar-is-week .calendar-move :global(button) {
+      font-size: 0.75rem;
+      padding-inline: 4px;
+      white-space: nowrap;
+    }
+    .owner-calendar-is-week .calendar-toolbar :global([data-component="Segment"]) {
+      grid-column: 1 / -1;
+    }
+    .owner-calendar-is-week .calendar-date-strip :global(.rhythm-date-strip) {
+      grid-auto-columns: minmax(0, 1fr);
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 2px;
+    }
+    .owner-calendar-is-week .calendar-date-strip :global(.rhythm-day) {
+      min-width: 0;
+      min-height: 44px;
+      width: 100%;
+    }
   }
   .owner-calendar .schedule-summary > div {
     min-width: 0;

@@ -15,6 +15,7 @@ import {
 } from "./browser-smoke.mjs";
 import { startChromiumWithRetry } from "../../../scripts/f1-chromium-startup.mjs";
 import { verifyOwnerBookingDetail } from "./owner-booking-detail-smoke.mjs";
+import { verifyOwnerRescheduleGrid } from "./owner-reschedule-grid-smoke.mjs";
 
 import { issueStagingGrant } from "../../../dist/packages/domain-entitlement/src/staging.js";
 import { provisionStagingCustomer } from "../../../dist/packages/domain-customers/src/staging-customer.js";
@@ -166,6 +167,9 @@ const visualStates = {
   "B-01-role-choice": { screen:"B-01", actor:"anonymous", state:"role-choice" },
   "B-03-empty-day": { screen:"B-03", actor:"owner", state:"authorized-empty-day" },
   "B-04-month": { screen:"B-04", actor:"owner", state:"authorized-month-summary" },
+  "B-05-confirmed-detail": { screen:"B-05", actor:"owner", state:"confirmed-detail" },
+  "B-05-reschedule-slots": { screen:"B-05", actor:"owner", state:"reschedule-slots" },
+  "B-05-cancel-confirmation": { screen:"B-05", actor:"owner", state:"cancel-confirmation" },
   "B-06-service-directory": { screen:"B-06", actor:"owner", state:"populated-directory" },
   "B-07-staff-directory": { screen:"B-07", actor:"owner", state:"populated-directory" },
   "B-08-published-schedule": { screen:"B-08", actor:"owner", state:"published-shift" },
@@ -177,11 +181,21 @@ const visualRecords = [];
 async function captureRealVisual(cdp, key) {
   assert.ok(Object.hasOwn(visualStates,key),"Unknown visual evidence state");
   const previous = await evaluate(cdp,"({width:innerWidth,height:innerHeight,x:scrollX,y:scrollY})");
+  const priorPanelScroll = await evaluate(cdp,"document.querySelector('dialog[open]')?.scrollTop ?? 0");
   try {
     for (const [width,height] of visualWidths) {
       await viewport(cdp,width,height);
       const metadata = await evaluate(cdp,`(async()=>{
         window.scrollTo(0,0);
+        const label = ({
+          "B-05-cancel-confirmation":"Подтвердить отмену",
+        })[${JSON.stringify(key)}];
+        if (label) {
+          const button = [...(document.querySelector("dialog[open]")?.querySelectorAll("button") ?? [])]
+            .find(node=>node.textContent.trim()===label);
+          if (!button) throw new Error("Missing B-05 capture target");
+          button.scrollIntoView({block:"center",behavior:"instant"});
+        }
         await document.fonts.ready;
         await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
         return {width:innerWidth,height:innerHeight,dpr:devicePixelRatio,
@@ -195,6 +209,24 @@ async function captureRealVisual(cdp, key) {
       assert.equal(metadata.dpr,1);
       await checkWidth(cdp,"real visual "+key+" "+width);
       if (key === "B-03-empty-day") {
+        // innerWidth includes the classic scrollbar; compare to usable width.
+        const layout = await evaluate(cdp, `(() => {
+          const root = document.documentElement;
+          const note = document.querySelector(".overview-context p.owner-form-note");
+          const range = document.createRange();
+          if (note) range.selectNodeContents(note);
+          const lines = [...range.getClientRects()];
+          return {
+            usable: root.clientWidth, document: root.scrollWidth,
+            body: document.body.scrollWidth,
+            noteFits: !!note && note.scrollWidth <= note.clientWidth + 1 &&
+              note.getBoundingClientRect().right <= root.clientWidth + 1 &&
+              lines.length > 0 && lines.every(r => r.left >= -1 && r.right <= root.clientWidth + 1),
+          };
+        })()`);
+        assert.ok(layout.document <= layout.usable + 1 &&
+          layout.body <= layout.usable + 1 && layout.noteFits,
+          "B-03 viewport/date context overflow at " + width + ": " + JSON.stringify(layout));
         const geometry = await evaluate(cdp, `(() => {
           const box = selector => {
             const node = document.querySelector(selector);
@@ -213,8 +245,8 @@ async function captureRealVisual(cdp, key) {
           "Overview composition missing at "+width);
         assert.ok(metrics.bottom <= Math.min(feed.top,support.top)+1, "Overview metrics must precede the board");
         assert.ok(Math.abs(focus.top-support.top)<=1, "Setup focus must lead support panels");
-        if (width > 1000) {
-          assert.ok(Math.abs(feed.top-support.top)<=1 && feed.right<=support.left+1,
+        if (width > 760) {
+          assert.ok(Math.abs(feed.top-support.top)<=1 && feed.right<=support.left+1 && support.width>=279,
             "Overview desktop feed and support must be side by side");
         } else {
           assert.ok(feed.bottom<=support.top+1, "Overview narrow viewport must put the feed first");
@@ -239,7 +271,11 @@ async function captureRealVisual(cdp, key) {
     }
   } finally {
     await viewport(cdp,previous.width,previous.height);
-    await evaluate(cdp,"window.scrollTo("+previous.x+","+previous.y+")");
+    await evaluate(cdp, `(() => {
+      window.scrollTo(${previous.x},${previous.y});
+      const panel = document.querySelector("dialog[open]");
+      if (panel) panel.scrollTop = ${priorPanelScroll};
+    })()`);
   }
 }
 
@@ -1545,6 +1581,12 @@ async function main() {
     await requireDom(cdp,"owner for calendar","document.querySelector('.real-owner-nav')");
     // The production write API remains absent. Seed exactly one synthetic
     // persisted Booking in this isolated CI database to test read-only Calendar.
+    let calendarShiftGets = 0;
+    cdp.onEvent("Network.requestWillBeSent", ({request}) => {
+      const url = new URL(request.url);
+      if (url.origin === new URL(origin).origin && request.method === "GET" &&
+          url.pathname === "/v1/organizations/"+owner.tenantId+"/staging-shift-publication") calendarShiftGets++;
+    });
     await button(cdp,"Календарь");
     await requireDom(cdp,"empty real owner calendar","document.querySelector('.empty-mini')?.innerText.includes('За выбранный период записей нет')");
     const customerId = randomUUID();
@@ -1563,12 +1605,15 @@ async function main() {
       await requireOverview(cdp);
       await fill(cdp,".owner-day-overview select",locationId,"change");
       await requireDom(cdp,"real overview visit available",
-        "document.querySelector('.owner-day-overview select')?.value==="+JSON.stringify(locationId)+" && document.querySelectorAll('.owner-day-overview [data-component=VisitRow] button').length===1");
+        "document.querySelector('.owner-day-overview select')?.value==="+JSON.stringify(locationId)+" && document.querySelectorAll('.owner-day-overview button[data-component=VisitRow]').length===1");
     };
     await openOverviewVisit();
-    await evaluate(cdp,"document.querySelector('.owner-day-overview [data-component=VisitRow] button').click()");
+    assert.equal(await evaluate(cdp,"(()=>{const b=document.querySelector('.owner-day-overview button[data-component=VisitRow]');b.focus();return document.activeElement===b && b.tabIndex===0 && !b.disabled && !b.hasAttribute('aria-expanded') && !b.querySelector('button,a,input,select,textarea,[tabindex],[contenteditable]') && b.getAttribute('aria-label').startsWith('Открыть запись: ');})()"),true);
+    await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13,text:"\r",unmodifiedText:"\r"});
+    await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+    // Existing assertion verifies the same authorized branch/date/detail target.
     await requireDom(cdp,"overview visit opens matching authorized branch/date/detail",
-      "document.querySelector('.owner-calendar select')?.value==="+JSON.stringify(locationId)+" && document.querySelector('.owner-calendar input[type=date]')?.value==="+JSON.stringify(overviewDate)+" && document.querySelector('.owner-booking-detail dl')?.innerText.includes("+JSON.stringify(overviewBooking)+") && document.querySelector('.owner-visit-heading')?.innerText.includes('Synthetic E2E Edited Service')");
+      "document.querySelector('.owner-calendar select')?.value==="+JSON.stringify(locationId)+" && document.querySelector('.owner-calendar input[type=date]')?.value==="+JSON.stringify(overviewDate)+" && document.querySelector('dialog.owner-visit-shell[open] .owner-visit-fields')?.innerText.includes("+JSON.stringify(overviewBooking)+") && document.querySelector('dialog.owner-visit-shell[open] .owner-visit-heading')?.innerText.includes('Synthetic E2E Edited Service')");
     for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"RC9.4 overview visit detail "+width+"px");
@@ -1577,7 +1622,7 @@ async function main() {
     // A fresh authorized calendar response must not open the now-stale target.
     await openOverviewVisit();
     await pool.query("DELETE FROM cookie_booking.bookings WHERE tenant_id=$1::uuid AND id=$2::uuid",[owner.tenantId,overviewBooking]);
-    await evaluate(cdp,"document.querySelector('.owner-day-overview [data-component=VisitRow] button').click()");
+    await evaluate(cdp,"document.querySelector('.owner-day-overview button[data-component=VisitRow]').click()");
     await requireDom(cdp,"stale overview visit is not opened",
       "document.querySelector('.owner-calendar')?.innerText.includes('Запись больше не отображается') && !document.querySelector('.owner-booking-detail dl')");
     await insertCalendarFixture(bookingId,date+"T06:00:00Z");
@@ -1586,11 +1631,67 @@ async function main() {
     await fill(cdp,".owner-calendar input[type=date]",date,"change");
     await requireDom(cdp,"calendar reads persisted Booking","document.querySelector('[aria-label=\"Записи за выбранный период\"]')?.innerText.includes('Synthetic E2E Edited Service') && document.querySelector('.status-pill')?.innerText.includes('Подтверждена')");
     await requireDom(cdp,"day uses real staff resource group","document.querySelector('.owner-calendar-group h3')?.innerText==='Synthetic E2E Staff' && document.querySelectorAll('.owner-calendar-group').length===1");
+    // B-04: mount-time day disclosure, independent of manual disclosure.
+    {
+      const previous=await evaluate(cdp,"({width:innerWidth,height:innerHeight})");
+      const enterDay=async width=>{
+        await viewport(cdp,width,900);
+        await button(cdp,"Филиалы");
+        await requireDom(cdp,"B-04 calendar unmounted","location.pathname==='/locations' && !document.querySelector('.owner-calendar')");
+        await button(cdp,"Календарь");
+        await requireDom(cdp,"B-04 fresh day","location.pathname==='/calendar' && !!document.querySelector('.calendar-toolbar input[type=date]')");
+        await fill(cdp,".calendar-toolbar select",locationId,"change");
+        await fill(cdp,".calendar-toolbar input[type=date]",date,"change");
+        await requireDom(cdp,"B-04 fixture ready",
+          `document.querySelector('.calendar-toolbar select')?.value===${JSON.stringify(locationId)} &&
+           document.querySelector('.calendar-toolbar input[type=date]')?.value===${JSON.stringify(date)} &&
+           document.querySelector('[data-component=Segment] button[aria-pressed=true]')?.textContent.trim()==='День' &&
+           !!document.querySelector('.owner-calendar-group [data-booking-id="${bookingId}"]') &&
+           !!document.querySelector('.owner-timeline-toggle')`);
+      };
+      const assertTimeline=async (width,expanded)=>{
+        const m=await evaluate(cdp,`(()=>{
+          const b=document.querySelector('.owner-timeline-toggle');
+          const grid=document.querySelector('.owner-day-timeline .owner-timeline-grid');
+          return {width:innerWidth,expanded:b?.getAttribute('aria-expanded'),
+            label:b?.textContent.trim(),visible:!!grid?.getClientRects().length,
+            events:document.querySelectorAll('.owner-day-timeline .owner-timeline-button').length};
+        })()`);
+        assert.deepEqual(m,{width,expanded:String(expanded),
+          label:expanded?"Скрыть сетку":"Показать сетку",visible:expanded,events:expanded?1:0});
+        await checkWidth(cdp,"B-04 day "+width);
+      };
+      try {
+        await enterDay(700); await assertTimeline(700,false);
+        await enterDay(701); await assertTimeline(701,true);
+        await button(cdp,"Скрыть сетку");
+        await requireDom(cdp,"B-04 manual collapse","!document.querySelector('.owner-day-timeline')");
+        await assertTimeline(701,false);
+        await enterDay(701); await assertTimeline(701,true);
+      } finally {
+        await viewport(cdp,previous.width,previous.height);
+      }
+    }
     await evaluate(cdp,"(()=>{const b=document.querySelector('.owner-timeline-toggle');if(b?.getAttribute('aria-expanded')==='false')b.click();})()");
     await requireDom(cdp,"real day timeline contains persisted booking","document.querySelectorAll('.owner-day-timeline .owner-timeline-button').length===1 && document.querySelector('.owner-timeline-button')?.getAttribute('aria-label')?.includes('Synthetic E2E Edited Service')");
+    // Count requests (including aborted ones), not just successful responses.
+    const ownerDetailPath = "/v1/organizations/"+owner.tenantId+"/owner-calendar/"+bookingId;
+    let ownerDetailGets = 0;
+    cdp.onEvent("Network.requestWillBeSent", ({request}) => {
+      const url = new URL(request.url);
+      if (url.origin === new URL(origin).origin && request.method === "GET" && url.pathname === ownerDetailPath) ownerDetailGets++;
+    });
+    const timelineDetailStart = ownerDetailGets;
     await evaluate(cdp,"document.querySelector('.owner-timeline-button').click()");
     await requireDom(cdp,"timeline opens protected existing detail","document.querySelector('.owner-booking-detail dl')?.innerText.includes("+JSON.stringify(bookingId)+")");
     await checkWidth(cdp,"real day timeline");
+    assert.equal(ownerDetailGets,timelineDetailStart+1,"One timeline activation must issue one protected detail GET");
+    // The sheet is modal; release it before the existing availability checks.
+    await requireDom(cdp,"visit sheet open","!!document.querySelector('dialog[open]')");
+    await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+    await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+    await requireDom(cdp,"timeline visit sheet closed","!document.querySelector('dialog[open]')");
+    assert.equal(ownerDetailGets,timelineDetailStart+1,"Closing sheet must not reload detail");
     const availabilityReads = responses.filter(r=>r.path.endsWith("/staging-availability")).length;
     await button(cdp,"Проверить доступные интервалы");
     await requireDom(cdp,"calendar availability uses only selected branch",
@@ -1612,27 +1713,122 @@ async function main() {
     await requireDom(cdp,"closing availability discards prior results","!document.querySelector('.owner-calendar-availability')");
     await button(cdp,"Проверить доступные интервалы");
     await requireDom(cdp,"reopen starts without stale slots","document.querySelector('.owner-calendar-availability select')?.options.length===2 && !document.querySelector('.owner-calendar-availability [data-slot-start]')");
-    const calendarShiftReads = responses.filter(r=>r.path.endsWith("/staging-shift-publication")).length;
-    assert.equal(await evaluate(cdp,"!!document.querySelector('.owner-calendar-shifts')"),false,"Shift panel must start closed");
-    await button(cdp,"Показать рабочие смены");
-    await requireDom(cdp,"calendar shows existing published shift for selected branch and day",
-      "document.querySelectorAll('.owner-calendar-shifts [data-component=ScheduleRow]').length===1 && document.querySelector('.owner-calendar-shifts [data-component=ScheduleRow]')?.innerText.includes('Synthetic E2E Staff')");
-    await requireDom(cdp,"published window overlays the same staff column",
-      "document.querySelectorAll('.owner-timeline-shift').length===1 && !!document.querySelector('.owner-timeline-shift')?.parentElement.querySelector('.owner-timeline-button') && document.querySelector('.owner-timeline-legend')?.innerText.includes('не свободный слот')");
-    assert.equal(responses.filter(r=>r.path.endsWith("/staging-shift-publication")).length,calendarShiftReads+1,"One published shift read on demand");
-    for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
-      await viewport(cdp,width,height);
-      await checkWidth(cdp,"real calendar shifts "+width+"px");
+    // B-04 read fixture: a second resource with a published shift, but no Booking.
+    // The real publication of the original shift was already exercised above.
+    const shiftOnlyStaff = randomUUID();
+    const shiftOnlyId = randomUUID();
+    const shiftOnlyName = "Synthetic E2E Shift Only";
+    const fixtureTenant = owner.tenantId;
+    try {
+      await runSqlTransaction(pool, async client => {
+        await client.query("INSERT INTO cookie_staff.staff_profiles(tenant_id,id,display_name,active,bookable) VALUES($1,$2,$3,true,false)",[fixtureTenant,shiftOnlyStaff,shiftOnlyName]);
+        await client.query("INSERT INTO cookie_staff.location_assignments(tenant_id,staff_id,location_id,active) VALUES($1,$2,$3,true)",[fixtureTenant,shiftOnlyStaff,locationId]);
+        assert.equal((await client.query(`INSERT INTO cookie_scheduling.shift_windows(tenant_id,id,staff_id,location_id,start_at,end_at,active)
+          SELECT tenant_id,$2::uuid,$3::uuid,location_id,start_at,end_at,true
+          FROM cookie_scheduling.shift_windows WHERE tenant_id=$1::uuid AND id=$4::uuid AND active`,
+          [fixtureTenant,shiftOnlyId,shiftOnlyStaff,shiftId])).rowCount,1);
+        await client.query(`INSERT INTO cookie_scheduling.shift_publish_audit(tenant_id,id,shift_id,actor_identity_id,correlation_id,previous_active,next_active)
+          VALUES($1,$2,$3,$4,$5,false,true)`,[fixtureTenant,randomUUID(),shiftOnlyId,owner.identityId,"synthetic-b04:"+shiftOnlyId]);
+      });
+      const calendarShiftReads = responses.filter(r=>r.path.endsWith("/staging-shift-publication")).length;
+      assert.equal(calendarShiftGets,0,"Calendar must not fetch published shifts before disclosure");
+      assert.equal(await evaluate(cdp,"!!document.querySelector('.owner-calendar-shifts')"),false,"Shift panel must start closed");
+      const twoResources = `(()=>{
+        const grid=document.querySelector(".owner-timeline-grid");
+        if(!grid)return false;
+        const heads=[...grid.querySelectorAll(":scope > h3.owner-timeline-heading")];
+        const lanes=[...grid.querySelectorAll(":scope > .owner-timeline-lane")];
+        const booked=heads.findIndex(h=>h.textContent.trim()==="Synthetic E2E Staff");
+        const shiftOnly=heads.findIndex(h=>h.textContent.trim()===${JSON.stringify(shiftOnlyName)});
+        const rows=[...document.querySelectorAll(".owner-calendar-shifts [data-component=ScheduleRow]")];
+        return heads.length===2&&lanes.length===2&&booked>=0&&shiftOnly>=0&&
+          rows.length===2&&rows.some(r=>r.innerText.includes("Synthetic E2E Staff"))&&rows.some(r=>r.innerText.includes(${JSON.stringify(shiftOnlyName)}))&&
+          lanes[booked].querySelectorAll(".owner-timeline-button").length===1&&lanes[booked].querySelectorAll(".owner-timeline-shift").length===1&&
+          lanes[shiftOnly].querySelectorAll(".owner-timeline-button").length===0&&lanes[shiftOnly].querySelectorAll(".owner-timeline-shift").length===1&&
+          document.querySelector(".owner-timeline-legend")?.innerText.includes("не свободный слот");
+      })()`;
+      await button(cdp,"Показать рабочие смены");
+      await requireDom(cdp,"published shift-only resource beside booked resource",twoResources);
+      assert.equal(responses.filter(r=>r.path.endsWith("/staging-shift-publication")).length,calendarShiftReads+1,"One published shift read on demand");
+      assert.equal(calendarShiftGets,1);
+      for (const [width,height] of [[320,568],[375,812],[768,900],[1280,800]]) {
+        await viewport(cdp,width,height);
+        await checkWidth(cdp,"real calendar shifts "+width+"px");
+        await requireDom(cdp,"both resources survive viewport "+width,twoResources);
+      }
+      await button(cdp,"Скрыть рабочие смены");
+      await requireDom(cdp,"hiding shifts removes shift-only resource without removing booking",
+        "document.querySelectorAll('.owner-timeline-lane').length===1 && !document.querySelector('.owner-timeline-shift') && !!document.querySelector('.owner-timeline-button')");
+      assert.equal(calendarShiftGets,1,"Resize and hide must not fetch shifts");
+      await button(cdp,"Показать рабочие смены");
+      await requireDom(cdp,"reopened shift panel restores both resources",twoResources);
+      assert.equal(calendarShiftGets,2,"Exactly one additional read on explicit reopen");
+      await button(cdp,"Неделя");
+      await requireDom(cdp,"shift panel closes on period change","!document.querySelector('.owner-calendar-shifts') && !document.querySelector('.owner-timeline-shift') && !document.querySelector('.owner-calendar-availability')");
+      await requireDom(cdp,"week reads persisted Booking","document.querySelector('[aria-label=\"Записи за выбранный период\"]')?.innerText.includes('Synthetic E2E Staff')");
+      assert.equal(calendarShiftGets,2,"Period change must not fetch shifts");
+    } finally {
+      await runSqlTransaction(pool, async client => {
+        await client.query("DELETE FROM cookie_scheduling.shift_publish_audit WHERE tenant_id=$1 AND shift_id=$2",[fixtureTenant,shiftOnlyId]);
+        await client.query("DELETE FROM cookie_scheduling.shift_windows WHERE tenant_id=$1 AND id=$2",[fixtureTenant,shiftOnlyId]);
+        await client.query("DELETE FROM cookie_staff.location_assignments WHERE tenant_id=$1 AND staff_id=$2",[fixtureTenant,shiftOnlyStaff]);
+        await client.query("DELETE FROM cookie_staff.staff_profiles WHERE tenant_id=$1 AND id=$2",[fixtureTenant,shiftOnlyStaff]);
+      });
     }
-    await button(cdp,"Скрыть рабочие смены");
-    await requireDom(cdp,"hiding shifts removes overlay without removing bookings",
-      "!document.querySelector('.owner-timeline-shift') && !!document.querySelector('.owner-timeline-button')");
-    await button(cdp,"Показать рабочие смены");
-    await requireDom(cdp,"reopened shift panel restores overlay","!!document.querySelector('.owner-timeline-shift')");
-    await button(cdp,"Неделя");
-    await requireDom(cdp,"shift panel closes on period change","!document.querySelector('.owner-calendar-shifts') && !document.querySelector('.owner-timeline-shift') && !document.querySelector('.owner-calendar-availability')");
-    await requireDom(cdp,"week reads persisted Booking","document.querySelector('[aria-label=\"Записи за выбранный период\"]')?.innerText.includes('Synthetic E2E Staff')");
-    await requireDom(cdp,"seven local day groups without duplicate booking","document.querySelectorAll('.owner-calendar-group').length===7 && document.querySelectorAll('.owner-calendar-group [data-booking-id]').length===1");
+    await requireDom(cdp,"seven local day groups without duplicate booking","document.querySelectorAll('.owner-week-day').length===7 && document.querySelectorAll('.owner-week-day [data-booking-id]').length===1");
+    // B-04: only the inner week region may overflow horizontally.
+    {
+      const previous=await evaluate(cdp,"({width:innerWidth,height:innerHeight,x:scrollX,y:scrollY})");
+      const measure=()=>evaluate(cdp,`(()=>{
+        const calendar=document.querySelector('.owner-calendar');
+        const grid=calendar.querySelector('.owner-calendar-week');
+        const scroll=calendar.querySelector('.owner-week-scroll[data-axis="x"]');
+        const rects=[...grid.querySelectorAll(':scope > .owner-week-day')].map(n=>n.getBoundingClientRect());
+        const root=document.documentElement, original=scroll.scrollLeft;
+        scroll.scrollLeft=scroll.scrollWidth;
+        const travel=scroll.scrollLeft;
+        scroll.scrollLeft=original;
+        return {width:innerWidth,columns:getComputedStyle(grid).gridTemplateColumns.split(/\\s+/).length,
+          days:rects.length,x:new Set(rects.map(r=>Math.round(r.left))).size,
+          y:new Set(rects.map(r=>Math.round(r.top))).size,
+          usable:root.clientWidth,doc:root.scrollWidth,body:document.body.scrollWidth,
+          outer:calendar.scrollWidth-calendar.clientWidth,inner:scroll.scrollWidth-scroll.clientWidth,
+          travel,overflowX:getComputedStyle(scroll).overflowX,
+          branch:calendar.querySelector('.calendar-toolbar select').value,
+          date:calendar.querySelector('.calendar-toolbar input[type=date]').value,
+          activeDay:calendar.querySelector('[data-component=DateStrip] button[aria-pressed=true]')?.getAttribute('aria-label'),
+          period:calendar.querySelector('[data-component=Segment] button[aria-pressed=true]')?.textContent.trim(),
+          bookings:[...grid.querySelectorAll('[data-booking-id]')].map(n=>n.dataset.bookingId)};
+      })()`);
+      const baseline=await measure();
+      assert.equal(baseline.branch,locationId);
+      assert.equal(baseline.date,date);
+      assert.equal(baseline.period,"Неделя");
+      assert.ok(baseline.activeDay);
+      assert.deepEqual(baseline.bookings,[bookingId]);
+      try {
+        for(const width of [700,701,768,1366]){
+          await viewport(cdp,width,900);
+          await evaluate(cdp,"new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))");
+          const m=await measure(), columns=width>700?7:1, diagnostic=JSON.stringify(m);
+          assert.equal(m.width,width);
+          assert.equal(m.days,7,diagnostic);
+          assert.equal(m.columns,columns,diagnostic);
+          assert.equal(m.x,columns,diagnostic);
+          assert.equal(m.y,width>700?1:7,diagnostic);
+          assert.ok(m.doc<=m.usable+1&&m.body<=m.usable+1&&m.outer<=1,diagnostic);
+          assert.equal(m.overflowX,"auto",diagnostic);
+          if(width===700) assert.ok(m.inner<=1,diagnostic);
+          if(width===701||width===768) assert.ok(m.inner>1,diagnostic);
+          if(m.inner>1) assert.ok(m.travel>0,diagnostic);
+          for(const key of ["branch","date","activeDay","period","bookings"])
+            assert.deepEqual(m[key],baseline[key],key+" changed at "+width);
+        }
+      } finally {
+        await viewport(cdp,previous.width,previous.height);
+        await evaluate(cdp,`window.scrollTo(${previous.x},${previous.y})`);
+      }
+    }
     assert.ok(responses.some(r=>r.status===200&&r.path.endsWith("/owner-calendar")));
     const monthReadsBefore=responses.filter(r=>r.path.endsWith("/owner-calendar-month")).length;
     const dayReadsBefore=responses.filter(r=>r.path.endsWith("/owner-calendar")).length;
@@ -2240,22 +2436,60 @@ async function main() {
     const ownerEditRoot="document.querySelector("+JSON.stringify(ownerEditScope)+")";
     await requireDom(cdp,"owner edit target persisted record",
       ownerEditRoot+"?.querySelector('button[aria-expanded=false]')?.disabled===false");
+    const directDetailStart = ownerDetailGets;
     await evaluate(cdp,ownerEditRoot+".querySelector('button[aria-expanded=false]').click()");
     await requireDom(cdp,"owner cancel capability is verified",
       "(()=>{const root="+ownerEditRoot+";return !!root?.querySelector('dl')&&[...root.querySelectorAll('button')].some(b=>b.textContent.trim()==='Отменить запись'&&!b.disabled)})()");
+    assert.equal(ownerDetailGets,directDetailStart+1,"One row activation must issue one protected detail GET");
+    await captureRealVisual(cdp,"B-05-confirmed-detail");
+    // Exercise actual native close paths, not just a disabled outer toggle.
+    const assertUnknownSheetLocked = async (retryLabel, attemptArray) => {
+      const before = await evaluate(cdp,`window[${JSON.stringify(attemptArray)}].length`);
+      const gets = ownerDetailGets;
+      await evaluate(cdp,"window.__visitUnknownSheet=document.querySelector('dialog[open]')");
+      const stillOpen = `(()=>{const d=window.__visitUnknownSheet;return d?.isConnected&&d.open&&document.querySelectorAll('dialog[open]').length===1&&[...d.querySelectorAll('button')].some(b=>b.textContent.trim()===${JSON.stringify(retryLabel)}&&!b.disabled)})()`;
+      await requireDom(cdp,"unknown retains exactly one mounted sheet and retry",stillOpen);
+      try {
+        await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+        await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+        assert.equal(await evaluate(cdp,stillOpen),true,"Escape discarded an unknown operation");
+        const closeFound = await evaluate(cdp,`(()=>{const d=window.__visitUnknownSheet;const b=[...d.querySelectorAll('button')].find(b=>/^(Закрыть|Скрыть детали)/i.test((b.getAttribute('aria-label')||b.textContent).trim()));if(!b)return false;b.click();return true})()`);
+        assert.equal(closeFound,true,"Visit sheet must expose a named close control");
+        assert.equal(await evaluate(cdp,stillOpen),true,"Close button discarded an unknown operation");
+        await viewport(cdp,1280,800);
+        const outside = await evaluate(cdp,`(()=>{const d=window.__visitUnknownSheet,r=d.getBoundingClientRect();return [[8,8],[8,innerHeight-8],[innerWidth-8,8],[innerWidth-8,innerHeight-8]].map(([x,y])=>({x,y})).find(({x,y})=>(x<r.left||x>=r.right||y<r.top||y>=r.bottom)&&document.elementFromPoint(x,y)===d)||null})()`);
+        assert.ok(outside,"Desktop sheet must expose a hit-testable backdrop");
+        await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,...outside});
+        await cdp.send("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,...outside});
+        assert.equal(await evaluate(cdp,stillOpen),true,"Backdrop discarded an unknown operation");
+        assert.equal(await evaluate(cdp,`window[${JSON.stringify(attemptArray)}].length`),before,"Dismissal must not repeat a mutation");
+        assert.equal(ownerDetailGets,gets,"Dismissal must not reload protected details");
+      } finally {
+        await evaluate(cdp,"delete window.__visitUnknownSheet");
+        await viewport(cdp,375,812);
+      }
+    };
 
     // #23: test the *real* owner Calendar time-only move before cancellation.
     // The same persisted Booking ID and immutable price are retained.
     await requireDom(cdp,"owner Calendar move capability verified",
       "(()=>{const root="+ownerEditRoot+";return [...root.querySelectorAll('button')].some(b=>b.textContent.trim()==='Перенести время'&&!b.disabled)})()");
-    await evaluate(cdp,"(()=>{const root="+ownerEditRoot+";[...root.querySelectorAll('button')].find(b=>b.textContent.trim()==='Перенести время').click();})()");
+    // Desktop shows the calendar; compact mobile collapses it by design.
+    await viewport(cdp,1280,800);
+    const ownerGrid=await verifyOwnerRescheduleGrid(cdp,{
+      origin,tenantId:owner.tenantId,bookingId,locationId,date,ownerEditRoot,
+      startMove:()=>evaluate(cdp,"(()=>{const root="+ownerEditRoot+";[...root.querySelectorAll('button')].find(b=>b.textContent.trim()==='Перенести время').click();})()"),
+    });
+    await viewport(cdp,375,812);
+    await requireDom(cdp,"mobile presents date as a collapsed accessible control",
+      ownerEditRoot+"?.querySelector('.compact-date')?.getAttribute('aria-expanded')==='false' && "+ownerEditRoot+"?.querySelector('.compact-date')?.getClientRects().length>0");
     const ownerMoveStart=date+"T07:00:00.000Z";
-    await requireDom(cdp,"owner Calendar shows authoritative branch-zone move slots",
-      "(()=>{const root="+ownerEditRoot+";return [...root.querySelectorAll('.owner-calendar-move option')].some(o=>o.value==="+JSON.stringify(ownerMoveStart)+")})()");
-    await evaluate(cdp,"(()=>{const root="+ownerEditRoot+";const s=root.querySelector('.owner-calendar-move select');s.value="+JSON.stringify(ownerMoveStart)+";s.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    await captureRealVisual(cdp,"B-05-reschedule-slots");
+    await ownerGrid.selectSlot(ownerMoveStart);
     await evaluate(cdp,"(()=>{const root="+ownerEditRoot+";[...root.querySelectorAll('button')].find(b=>b.textContent.trim()==='Проверить новое время').click();})()");
     await requireDom(cdp,"owner Calendar move requires explicit confirmation",
       ownerEditRoot+"?.innerText.includes('исходная стоимость сохранятся')&&[..."+ownerEditRoot+".querySelectorAll('button')].some(b=>b.textContent.trim()==='Подтвердить перенос'&&!b.disabled)");
+    await ownerGrid.assertNoPost();
     const ownerMoveUrl="/v1/organizations/"+owner.tenantId+"/owner-calendar/"+bookingId+"/reschedule";
     let ownerMoveRequests=0;
     cdp.onEvent("Network.requestWillBeSent",({request})=>{
@@ -2268,7 +2502,10 @@ async function main() {
     await requireDom(cdp,"owner Calendar unknown move never shown as success",
       ownerEditRoot+"?.innerText.includes('Результат переноса неизвестен')&&[..."+ownerEditRoot+".querySelectorAll('button')].some(b=>b.textContent.trim()==='Повторить исходный перенос'&&!b.disabled)");
     assert.equal(ownerMoveRequests,1,"Unknown owner move must not auto-retry");
+    await ownerGrid.assertUnknownGridLocked();
+    console.log("PASS owner reschedule grid: no month/selection prefetch, exact selected-date GET, wrong-date response discarded, no implicit POST.");
     await requireDom(cdp,"unknown move locks calendar navigation","document.querySelector('.owner-calendar select')?.disabled && document.querySelector('.owner-calendar input[type=date]')?.disabled && [...document.querySelectorAll('.owner-calendar .calendar-move button,.owner-calendar .segmented button')].every(b=>b.disabled) && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Обновить'&&b.disabled)");
+    await assertUnknownSheetLocked("Повторить исходный перенос","__kukiOwnerMoveKeys");
 
     // A committed operation with a lost response must survive workspace navigation.
     const assertOwnerNavigationLocked=async()=>{
@@ -2348,18 +2585,35 @@ async function main() {
       "SELECT (SELECT count(*)::int FROM cookie_booking.time_change_audit WHERE tenant_id=$1::uuid AND booking_id=$2::uuid) AS audits,(SELECT count(*)::int FROM cookie_booking.command_receipts WHERE tenant_id=$1::uuid AND booking_id=$2::uuid AND operation='booking.reschedule') AS receipts,(SELECT count(*)::int FROM cookie_jobs.outbox_events WHERE tenant_id=$1::uuid AND topic='booking.rescheduled' AND payload->>'bookingId'=$2::text) AS events",
       [owner.tenantId,bookingId],
     )).rows[0],ownerMoveEffects.rows[0],"Retry must not duplicate owner reschedule side effects");
+    assert.equal(ownerDetailGets,directDetailStart+1,"Mutation refresh must not reopen/reload detail automatically");
+    const cancelDetailStart = ownerDetailGets;
+    await evaluate(cdp,ownerEditRoot+".querySelector('button[aria-expanded=false]').focus()");
     await evaluate(cdp,ownerEditRoot+".querySelector('button[aria-expanded=false]').click()");
     await requireDom(cdp,"owner Calendar cancellation still available after move",
       "(()=>{const root="+ownerEditRoot+";return [...root.querySelectorAll('button')].some(b=>b.textContent.trim()==='Отменить запись'&&!b.disabled)})()");
+    assert.equal(ownerDetailGets,cancelDetailStart+1,"Explicit reopening must issue exactly one fresh GET");
     console.log("PASS owner Calendar owner-only time move: lost real response, synthetic 409/404 retained uncertainty, explicit same-key recovery, unchanged price and booking scope, one audit/receipt/outbox.");
-    await evaluate(cdp,"(()=>{const root="+ownerEditRoot+";[...root.querySelectorAll('button')].find(b=>b.textContent.trim()==='Отменить запись').click();})()");
-    await requireDom(cdp,"owner cancellation needs explicit second click",
-      "(()=>{const root="+ownerEditRoot+";return root?.innerText.includes('Отменить подтверждённую запись для клиента?')&&[...root.querySelectorAll('button')].some(b=>b.textContent.trim()==='Подтвердить отмену'&&!b.disabled)})()");
     const ownerCancelUrl="/v1/organizations/"+owner.tenantId+"/owner-calendar/"+bookingId+"/cancel";
     let ownerCancellationRequests=0;
     cdp.onEvent("Network.requestWillBeSent",({request})=>{
       if(request.url.startsWith(origin)&&request.method==="POST"&&new URL(request.url).pathname===ownerCancelUrl)ownerCancellationRequests++;
     });
+    await evaluate(cdp,"window.__cancelSheet=document.querySelector('dialog[open]')");
+    await evaluate(cdp,"(()=>{const root="+ownerEditRoot+";[...root.querySelectorAll('button')].find(b=>b.textContent.trim()==='Отменить запись').click();})()");
+    await requireDom(cdp,"owner cancellation needs explicit second click",
+      "(()=>{const root="+ownerEditRoot+";return root?.innerText.includes('Отменить подтверждённую запись для клиента?')&&[...root.querySelectorAll('button')].some(b=>b.textContent.trim()==='Подтвердить отмену'&&!b.disabled)})()");
+    await requireDom(cdp,"B-05 compact confirmation and heading focus",
+      "document.querySelectorAll('dialog[open]').length===1 && window.__cancelSheet===document.querySelector('dialog.cancel-confirmation[open]') && !!window.__cancelSheet.querySelector('.owner-cancel-confirmation') && !window.__cancelSheet.querySelector('.owner-visit-fields') && document.activeElement===window.__cancelSheet.querySelector('[data-visit-shell-title]')");
+    await button(cdp,"Оставить запись");
+    await requireDom(cdp,"B-05 leave restores card and cancel focus",
+      "window.__cancelSheet===document.querySelector('dialog[open]') && !!window.__cancelSheet.querySelector('.owner-visit-fields') && !window.__cancelSheet.classList.contains('cancel-confirmation') && document.activeElement===window.__cancelSheet.querySelector('[data-owner-visit-cancel-trigger]')");
+    assert.equal(ownerDetailGets,cancelDetailStart+1,"Leave must not reload detail");
+    await button(cdp,"Отменить запись");
+    await requireDom(cdp,"B-05 same sheet reopened",
+      "window.__cancelSheet===document.querySelector('dialog.cancel-confirmation[open]') && document.activeElement===window.__cancelSheet.querySelector('[data-visit-shell-title]')");
+    assert.equal(ownerCancellationRequests,0,"Preview and leave must not cancel");
+    await evaluate(cdp,"delete window.__cancelSheet");
+    await captureRealVisual(cdp,"B-05-cancel-confirmation");
     await evaluate(cdp,"(()=>{const send=window.fetch.bind(window);let lost=false;window.__kukiOwnerCancelKeys=[];window.__kukiOwnerCancelBodies=[];window.__kukiOwnerCancelSynthetic=[];window.__kukiOwnerCancelNextStatus=null;window.fetch=async(input,init)=>{if(init?.method==='POST'&&String(input).split('?')[0].endsWith("+JSON.stringify(ownerCancelUrl)+")){window.__kukiOwnerCancelKeys.push(new Headers(init.headers).get('idempotency-key'));window.__kukiOwnerCancelBodies.push(init.body);const status=window.__kukiOwnerCancelNextStatus;if(status!==null){window.__kukiOwnerCancelNextStatus=null;window.__kukiOwnerCancelSynthetic.push(status);return Response.json({error:'synthetic rejected cancellation retry'},{status});}const reply=await send(input,init);if(!lost&&reply.status===200){lost=true;throw new Error('synthetic lost owner cancellation response');}return reply;}return send(input,init);};})()");
     await evaluate(cdp,"(()=>{const root="+ownerEditRoot+";[...root.querySelectorAll('button')].find(b=>b.textContent.trim()==='Подтвердить отмену').click();})()");
     await requireDom(cdp,"owner unknown commit is not shown as success",
@@ -2370,7 +2624,10 @@ async function main() {
     );
     assert.deepEqual(ownerCommitted.rows,[{status:"CancelledByBusiness",price:"125050"}]);
     assert.equal(ownerCancellationRequests,1,"Unknown owner result may not spontaneously retry");
+    await requireDom(cdp,"B-05 unknown retains compact recovery, no leave",
+      "!!document.querySelector('dialog.cancel-confirmation[open] .owner-cancel-confirmation [role=alert]') && ![...document.querySelectorAll('dialog[open] button')].some(b=>b.textContent.trim()==='Оставить запись') && document.querySelector('dialog[open] [data-visit-shell-close]')?.disabled===true");
     await requireDom(cdp,"unknown cancellation retains calendar navigation lock","document.querySelector('.owner-calendar select')?.disabled && document.querySelector('.owner-calendar input[type=date]')?.disabled && [...document.querySelectorAll('.owner-calendar .calendar-move button,.owner-calendar .segmented button')].every(b=>b.disabled)");
+    await assertUnknownSheetLocked("Повторить исходную отмену","__kukiOwnerCancelKeys");
     await assertOwnerNavigationLocked();
     const cancellationEffects=async()=> (await pool.query(
       "SELECT (SELECT count(*)::int FROM cookie_booking.booking_state_audit WHERE tenant_id=$1::uuid AND booking_id=$2::uuid) AS audits,(SELECT count(*)::int FROM cookie_booking.command_receipts WHERE tenant_id=$1::uuid AND booking_id=$2::uuid AND operation='booking.cancel') AS receipts,(SELECT count(*)::int FROM cookie_jobs.outbox_events WHERE tenant_id=$1::uuid AND topic='booking.cancelled' AND payload->>'bookingId'=$2::text) AS events",
@@ -2401,7 +2658,21 @@ async function main() {
       assert.deepEqual(await cancellationEffects(),{audits:1,receipts:1,events:1});
     }
     assert.deepEqual(await evaluate(cdp,"window.__kukiOwnerCancelSynthetic"),[409,404,503]);
-    await evaluate(cdp,clickCancellationRetry);
+    // Browser fault injection: keep the real POST/receipt and real calendar GET,
+    // but remove the target row from exactly one successful refreshed projection.
+    // This tests focus after disappearance, not a server-side filtering policy.
+    await evaluate(cdp,`(()=>{const send=window.fetch;const target=${JSON.stringify(bookingId)};const path=${JSON.stringify("/v1/organizations/"+owner.tenantId+"/owner-calendar")};const marker={filtered:0,opener:(${ownerEditRoot}).querySelector('button[aria-expanded]'),restore:()=>{window.fetch=send}};window.__visitRowGone=marker;window.fetch=async function(input,init){const reply=await send.call(window,input,init);if(marker.filtered||init?.method!=='GET'||new URL(String(input),location.href).pathname!==path||reply.status!==200)return reply;const data=await reply.clone().json();if(!Array.isArray(data.entries)||!data.entries.some(e=>e.id===target))return reply;marker.filtered++;return Response.json({...data,entries:data.entries.filter(e=>e.id!==target)},{status:200})}})()`);
+    try {
+      await evaluate(cdp,`(()=>{const d=document.querySelector('dialog[open]');const b=[...d.querySelectorAll('button')].find(b=>b.textContent.trim()==='Повторить исходную отмену');b.focus()})()`);
+      await evaluate(cdp,clickCancellationRetry);
+      await requireDom(cdp,"acknowledged mutation removes originating row in injected projection",`window.__visitRowGone?.filtered===1&&!window.__visitRowGone.opener?.isConnected&&!(${ownerEditRoot})&&!document.querySelector('dialog[open]')&&document.querySelector('.owner-calendar')?.innerText.includes('Записей:')&&document.querySelector('.owner-calendar select')?.disabled===false`);
+      await requireDom(cdp,"focus falls back to an operable calendar control",`(()=>{const a=document.activeElement;return a&&a!==document.body&&a.isConnected&&!a.disabled&&a.getClientRects().length>0&&(a.closest('.owner-calendar')||a.closest('[data-component=PageHeader]'))&&(a.matches('button,input,select,[tabindex]'))})()`);
+      assert.equal(ownerDetailGets,cancelDetailStart+1,"Disappearing row must not trigger a second detail GET");
+    } finally {
+      await evaluate(cdp,"window.__visitRowGone?.restore();delete window.__visitRowGone");
+    }
+    // Re-read the unmodified server projection for the existing DB/receipt assertions.
+    await evaluate(cdp,`[...document.querySelectorAll('[data-component=PageHeader] button')].find(b=>b.textContent.trim()==='Обновить').click()`);
     await requireDom(cdp,"owner calendar refreshed after acknowledged same-key receipt",
       "(()=>{const rows=[...document.querySelectorAll('[aria-label=\"Записи за выбранный период\"] .schedule-summary')];return rows.some(r=>r.querySelector('.owner-booking-detail[data-booking-id="+JSON.stringify(bookingId)+"]')&&r.querySelector('.status-pill')?.textContent==='Отменена салоном')})()");
     await requireDom(cdp,"confirmed cancellation unlocks calendar navigation","document.querySelector('.owner-calendar select')?.disabled===false && document.querySelector('.owner-calendar input[type=date]')?.disabled===false");

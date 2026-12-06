@@ -343,12 +343,58 @@
 .owner-calendar-shifts h3 { font-size: 15px; margin: 0 0 8px; }
 .owner-calendar-shifts [data-component=ScheduleRow] { min-width: 0; max-width: 100%; }
 
-/* RC9.4 protected visit details. Keep long identifiers and action controls within the card. */
+/* RC9.4 protected visit details: time hero, people, price and explicit actions. */
 .owner-visit-card { min-width: 0; max-width: 100%; margin-block: 10px; overflow-wrap: anywhere; }
-.owner-visit-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 8px; border-bottom: 1px solid var(--border); }
-.owner-visit-heading h4 { flex: 1 1 100%; margin: 0; font-size: 16px; }
-.owner-visit-heading strong { font-variant-numeric: tabular-nums; }
+.owner-visit-heading {
+  display: grid; gap: 8px; padding: 18px;
+  background: var(--muted); border: 1px solid var(--border);
+  border-radius: var(--cookie-radius-panel); min-width: 0;
+}
+.owner-visit-heading .status-pill { justify-self: start; max-width: 100%; margin-bottom: 8px; }
+.owner-visit-heading .status-pill:not([data-status="Confirmed"]) {
+  color: var(--muted-foreground); background: var(--cookie-surface);
+}
+.owner-visit-time { display: grid; gap: 5px; min-width: 0; }
+.owner-visit-time > span { font-size: 14px; font-weight: 600; color: var(--muted-foreground); }
+.owner-visit-time > .owner-visit-overnight { font-size: 12px; font-weight: 400; }
+.owner-visit-time > strong {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .25em;
+  font-size: clamp(26px, 4vw, 34px); font-weight: 650; line-height: 1.12;
+  letter-spacing: -.045em; font-variant-numeric: tabular-nums;
+}
+.owner-visit-time > strong > time, .owner-visit-time-end { white-space: nowrap; }
+.owner-visit-time-dash { color: var(--muted-foreground); }
+.owner-visit-heading h4 { margin: 6px 0 0; font-size: 19px; font-weight: 650; line-height: 1.3; }
+.owner-visit-heading p { margin: 0; }
+.owner-visit-fields { display: grid; gap: 0; margin: 0; min-width: 0; }
+.owner-visit-fields > div { min-width: 0; }
+.owner-visit-fields dt { font-size: 12px; color: var(--muted-foreground); }
+.owner-visit-fields dd { margin: 0; min-width: 0; }
+.owner-visit-person, .owner-visit-price { padding-block: 14px; border-bottom: 1px solid var(--border); }
+.owner-visit-person { position: relative; display: grid; gap: 3px; padding-inline-start: 48px; min-height: 64px; align-content: center; }
+.owner-visit-person dd { font-weight: 600; overflow-wrap: anywhere; }
+.owner-visit-person .rhythm-avatar {
+  position: absolute; inset-inline-start: 0; top: 50%; transform: translateY(-50%);
+  width: 36px; height: 36px;
+}
+.owner-visit-price { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; }
+.owner-visit-price dt { font-size: 14px; color: var(--foreground); }
+.owner-visit-price dd { font-weight: 650; font-size: 23px; letter-spacing: -.03em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .owner-visit-heading { padding: 16px; }
+  .owner-visit-heading .status-pill { margin-bottom: 4px; }
+  .owner-visit-person, .owner-visit-price { padding-block: 12px; }
+  .owner-visit-person { padding-inline-start: 44px; min-height: 56px; }
+  .owner-visit-person .rhythm-avatar { width: 32px; height: 32px; }
+}
+.owner-visit-fact { display: grid; gap: 3px; padding-block: 6px; }
+.owner-visit-fact:first-of-type { padding-top: 14px; }
+.owner-visit-actions, .owner-visit-destructive, .owner-visit-actions .owner-calendar-move { display: grid; min-width: 0; gap: 8px; }
+.owner-visit-actions { padding-block: 12px; }
+.owner-visit-actions:has(.owner-visit-destructive:empty):not(:has(button)) { padding: 0; }
+.owner-visit-destructive:not(:empty) { border-top: 1px solid var(--border); padding-top: 12px; }
 .owner-visit-card button[data-slot=button] { min-height: 44px; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; margin-block: 3px; }
+.owner-visit-actions button[data-slot=button] { width: 100%; }
 .owner-visit-card .field, .owner-visit-card select, .owner-visit-card input { min-width: 0; max-width: 100%; }
 
 /* RC9.4 real day timeline: elapsed server minutes, not availability. */
