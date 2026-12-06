@@ -740,9 +740,9 @@
 </script>
 
 <section bind:this={authRoot} class="identity-auth-page"
-  class:identity-auth-entry={!identitySession && !signingOut && (page === "choose-role" || page === "login" || page === "register")}
+  class:identity-auth-entry={!identitySession && !signingOut && (page === "choose-role" || page === "login" || page === "register" || page === "email-sent" || page === "registration-complete" || page === "recovery-request" || page === "recovery-complete")}
   aria-labelledby="identity-auth-title">
-  {#if !identitySession && !signingOut && (page === "choose-role" || page === "login" || page === "register")}
+  {#if !identitySession && !signingOut && (page === "choose-role" || page === "login" || page === "register" || page === "email-sent" || page === "registration-complete" || page === "recovery-request" || page === "recovery-complete")}
     <aside class="identity-auth-story">
       {#if customerSurface || role === "customer"}
         <div>
@@ -891,34 +891,48 @@
       </div>
       {#if !methodsLoading && !methods?.stagingCustomerEnrollment}<p>Клиентская регистрация доступна на приватной тестовой странице опубликованной организации.</p>{/if}
     {:else if page === "registration-complete"}
-      <h1 id="identity-auth-title" tabindex="-1">Завершите регистрацию</h1>
-      <p>Создайте пароль не короче 15 символов. Ссылка действует ограниченное время и используется один раз.</p>
+      <div class="identity-auth-form-title">
+        <h1 id="identity-auth-title" tabindex="-1">Завершите регистрацию</h1>
+        <p>Создайте пароль не короче 15 символов. Ссылка действует ограниченное время и используется один раз.</p>
+      </div>
       <form class="identity-auth-fields" onsubmit={(event) => { event.preventDefault(); void submitRegistration(); }}>
-        <Label for="registration-password">Новый пароль</Label>
-        <Input id="registration-password" type="password" autocomplete="new-password" bind:value={newPassword} minlength={15} maxlength={1024} disabled={busy} required />
+        <div class="identity-auth-field">
+          <Label for="registration-password">Новый пароль</Label>
+          <Input id="registration-password" type="password" autocomplete="new-password" bind:value={newPassword} minlength={15} maxlength={1024} disabled={busy} required />
+        </div>
         <Button type="submit" disabled={busy || !registrationToken}>{busy ? "Проверяем…" : "Создать учётную запись"}</Button>
       </form>
     {:else if page === "recovery-complete"}
-      <h1 id="identity-auth-title" tabindex="-1">Задайте новый пароль</h1>
-      <p>Введите пароль не короче 15 символов. После смены прежние сессии будут отозваны.</p>
+      <div class="identity-auth-form-title">
+        <h1 id="identity-auth-title" tabindex="-1">Задайте новый пароль</h1>
+        <p>Введите пароль не короче 15 символов. После смены прежние сессии будут отозваны.</p>
+      </div>
       <form class="identity-auth-fields" onsubmit={(event) => { event.preventDefault(); void submitPasswordRecovery(); }}>
-        <Label for="recovery-password">Новый пароль</Label>
-        <Input id="recovery-password" type="password" autocomplete="new-password" bind:value={newPassword} minlength={15} maxlength={1024} disabled={busy} required />
+        <div class="identity-auth-field">
+          <Label for="recovery-password">Новый пароль</Label>
+          <Input id="recovery-password" type="password" autocomplete="new-password" bind:value={newPassword} minlength={15} maxlength={1024} disabled={busy} required />
+        </div>
         <Button type="submit" disabled={busy || !recoveryToken}>{busy ? "Сохраняем…" : "Изменить пароль"}</Button>
       </form>
     {:else if page === "recovery-request"}
-      <h1 id="identity-auth-title" tabindex="-1">Восстановление пароля</h1>
-      <p>Если для адреса есть учётная запись, мы отправим письмо со ссылкой для смены пароля.</p>
+      <div class="identity-auth-form-title">
+        <h1 id="identity-auth-title" tabindex="-1">Восстановление пароля</h1>
+        <p>Если для адреса есть учётная запись, мы отправим письмо со ссылкой для смены пароля.</p>
+      </div>
       <form class="identity-auth-fields" onsubmit={(event) => { event.preventDefault(); void submitRecoveryRequest(); }}>
-        <Label for="recovery-email">Email</Label>
-        <Input id="recovery-email" type="email" autocomplete="email" bind:value={email} maxlength={254} disabled={busy} required />
+        <div class="identity-auth-field">
+          <Label for="recovery-email">Email</Label>
+          <Input id="recovery-email" type="email" autocomplete="email" bind:value={email} maxlength={254} disabled={busy} required />
+        </div>
         <Button type="submit" disabled={busy || !methods?.email}>{busy ? "Отправляем…" : "Отправить ссылку"}</Button>
       </form>
-      <Button variant="ghost" disabled={busy} onclick={() => setPage("login")}>Вернуться ко входу</Button>
+      <Button class="identity-auth-back-action" variant="ghost" disabled={busy} onclick={() => setPage("login")}>Вернуться ко входу</Button>
     {:else if page === "email-sent"}
-      <h1 id="identity-auth-title" tabindex="-1">Проверьте почту</h1>
-      <p>{notice}</p>
-      <Button variant="outline" disabled={busy} onclick={() => setPage("login")}>Перейти ко входу</Button>
+      <div class="identity-auth-form-title">
+        <h1 id="identity-auth-title" tabindex="-1">Проверьте почту</h1>
+        <p>{notice}</p>
+      </div>
+      <Button class="identity-auth-confirmation-action" variant="outline" disabled={busy} onclick={() => setPage("login")}>Перейти ко входу</Button>
     {:else}
       <div class="identity-auth-form-title">
         <h1 id="identity-auth-title" tabindex="-1">{page === "register" ? "Создать учётную запись" : role === "customer" ? "Вход клиента" : "Вход в kuki"}</h1>
