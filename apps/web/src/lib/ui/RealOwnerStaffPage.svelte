@@ -346,6 +346,13 @@
     gap: 12px;
     margin-bottom: 12px;
   }
+  @media (max-width: 767px) {
+    .staff-directory > .field {
+      margin: 0;
+      gap: 4px;
+      min-width: 0;
+    }
+  }
   .team-filter-status {
     display: flex;
     align-items: center;

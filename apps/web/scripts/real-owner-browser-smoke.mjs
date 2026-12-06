@@ -1198,6 +1198,10 @@ async function main() {
     for (const [width,height] of [[320,568],[375,812],[768,900],[1366,900],[1440,900]]) {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"RC9.4 staff directory "+width+"px");
+      if(width < 768) await requireDom(cdp,"B-07 fits usable viewport "+width,`(()=>{
+        const root=document.documentElement;
+        return root.scrollWidth<=root.clientWidth+1&&document.body.scrollWidth<=root.clientWidth+1;
+      })()`);
       await checkLabeledControls(cdp,"RC9.4 staff directory "+width+"px");
       const geometry=await evaluate(cdp,`(()=>{
         const directory=document.querySelector('.team-directory')?.getBoundingClientRect();
