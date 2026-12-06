@@ -2335,22 +2335,25 @@ async function main() {
         new URL(request.url).pathname.endsWith("/staging-customer-bookings")) freshSlotCreatePosts++;
     });
     const freshCustomerScript = await loadAndEnterTelegram(moveOwnerCdp, origin+"?surface=customer-staging", signedProof(botToken, customerUserId), undefined, "customer");
-    await requireDom(moveOwnerCdp, "fresh customer catalog after confirmed Create", serviceChoice);
-    await evaluate(moveOwnerCdp, serviceChoice+".click()");
-    await button(moveOwnerCdp, "Продолжить");
-    for (const label of ["Филиал", "Мастер"]) {
-      const selector = choiceSelector(label);
-      await requireDom(moveOwnerCdp, "fresh search selects "+label,
-        "document.querySelectorAll("+JSON.stringify(selector)+").length===1 && !document.querySelector("+JSON.stringify(selector)+").disabled");
-      await evaluate(moveOwnerCdp, "document.querySelector("+JSON.stringify(selector)+").click()");
-      await requireDom(moveOwnerCdp, "fresh search selected "+label,
-        "document.querySelector("+JSON.stringify(selector+"[aria-pressed=true]")+")");
-    }
-    await button(moveOwnerCdp, "Продолжить");
-    await fill(moveOwnerCdp, panel+" input[type=date]", date, "change");
-    await button(moveOwnerCdp, "Найти свободное время");
-    await requireDom(moveOwnerCdp, "fresh customer slot list after confirmed Create",
-      "document.querySelector("+JSON.stringify(panel+" .customer-slot-choice")+")");
+    const searchFreshCustomerSlots = async (phase) => {
+      await requireDom(moveOwnerCdp, "fresh customer catalog "+phase, serviceChoice);
+      await evaluate(moveOwnerCdp, serviceChoice+".click()");
+      await button(moveOwnerCdp, "Продолжить");
+      for (const label of ["Филиал", "Мастер"]) {
+        const selector = choiceSelector(label);
+        await requireDom(moveOwnerCdp, "fresh search selects "+label,
+          "document.querySelectorAll("+JSON.stringify(selector)+").length===1 && !document.querySelector("+JSON.stringify(selector)+").disabled");
+        await evaluate(moveOwnerCdp, "document.querySelector("+JSON.stringify(selector)+").click()");
+        await requireDom(moveOwnerCdp, "fresh search selected "+label,
+          "document.querySelector("+JSON.stringify(selector+"[aria-pressed=true]")+")");
+      }
+      await button(moveOwnerCdp, "Продолжить");
+      await fill(moveOwnerCdp, panel+" input[type=date]", date, "change");
+      await button(moveOwnerCdp, "Найти свободное время");
+      await requireDom(moveOwnerCdp, "fresh customer slot list "+phase,
+        "document.querySelector("+JSON.stringify(panel+" .customer-slot-choice")+")");
+    };
+    await searchFreshCustomerSlots("after confirmed Create");
     const slotsAfterCreate = await readSlotResponse(moveOwnerCdp, freshSlotResponses);
     const booked = beforeMove.rows[0];
     const expectedScope = { locationId: booked.location, serviceId: booked.service, staffId: booked.staff, localDate: date };
@@ -2379,7 +2382,7 @@ async function main() {
     await requireDom(moveOwnerCdp, "fresh search customer logged out", "!document.querySelector("+JSON.stringify(panel)+")");
     console.log("PASS fresh customer availability after confirmed Create: same resource/date, HTTP 200, all overlapping slots removed, unaffected slots retained in Chromium, no Create POST.");
 
-    await loadAndEnterTelegram(moveOwnerCdp, origin, signedProof(botToken, userId), freshCustomerScript, "business");
+    const moveOwnerScript = await loadAndEnterTelegram(moveOwnerCdp, origin, signedProof(botToken, userId), freshCustomerScript, "business");
     await requireDom(moveOwnerCdp, "separate move owner workspace", "document.querySelector('.real-owner-nav')");
     await button(moveOwnerCdp, "Календарь");
     await requireDom(moveOwnerCdp, "move owner branch selector ready",
@@ -2537,6 +2540,57 @@ async function main() {
     await requireDom(moveOwnerCdp, "same Confirmed Booking shows moved branch-local start",
       moveOwnerShowsStart(afterMove.rows[0].start_at));
     assert.equal(await evaluate(moveOwnerCdp, moveOwnerShowsStart(beforeMove.rows[0].start_at)), false);
+    // Reuse the ordinary customer search in the isolated context, after the
+    // confirmed move and owner calendar refresh, but before any cancellation.
+    const readMovedAvailabilityBooking = () => pool.query(
+      "SELECT b.start_at,b.end_at,b.occupied_until,to_jsonb(b) AS booking FROM cookie_booking.bookings b WHERE b.tenant_id=$1::uuid AND b.id=$2::uuid",
+      [owner.tenantId, realBooking.rows[0].id],
+    );
+    const movedAvailabilityBefore = await readMovedAvailabilityBooking();
+    assert.equal(movedAvailabilityBefore.rowCount, 1);
+    const moved = movedAvailabilityBefore.rows[0];
+    assert.equal(moved.start_at.toISOString(), moveAt);
+    assert.equal(moved.booking.status, "Confirmed");
+    assert.equal(moved.end_at.getTime()-moved.start_at.getTime(), booked.end_at.getTime()-booked.start_at.getTime());
+    assert.equal(moved.occupied_until.getTime()-moved.end_at.getTime(), booked.occupied_until.getTime()-booked.end_at.getTime());
+    const ownerLogoutBeforeSearch = moveOwnerResponses.length;
+    await button(moveOwnerCdp, "Выйти");
+    await poll("move owner logout acknowledged before fresh customer search", () =>
+      moveOwnerResponses.slice(ownerLogoutBeforeSearch).some(r =>
+        ["/v1/auth/identity/logout", "/v1/auth/logout"].includes(r.path) && r.status === 204));
+    await requireDom(moveOwnerCdp, "move owner logged out", "!document.querySelector('.real-owner-nav')");
+    const afterMoveSlotMarker = freshSlotResponses.length;
+    const beforeMoveSearchPosts = freshSlotCreatePosts;
+    await loadAndEnterTelegram(moveOwnerCdp, origin+"?surface=customer-staging", signedProof(botToken, customerUserId), moveOwnerScript, "customer");
+    await searchFreshCustomerSlots("after confirmed move");
+    const moveSlotReads = freshSlotResponses.slice(afterMoveSlotMarker);
+    const slotsAfterMove = await readSlotResponse(moveOwnerCdp, moveSlotReads);
+    assert.deepEqual(Object.fromEntries(new URL(moveSlotReads[0].url).searchParams), expectedScope);
+    assert.equal(slotsAfterMove.localDate, date);
+    assert.equal(slotsAfterMove.timeZone, BRANCH_ZONE);
+    const overlaps = (slot, interval) =>
+      Date.parse(slot.startAt) < interval.occupied_until.getTime() &&
+      Date.parse(slot.endAt) > interval.start_at.getTime();
+    const expectedAfterMove = slotsBeforeCreate.slots.filter(slot => !overlaps(slot, moved));
+    assert.deepEqual(slotsAfterMove.slots, expectedAfterMove, "Fresh slots must release the old interval, exclude the moved interval, and preserve all unaffected slots");
+    const oldStart = booked.start_at.toISOString();
+    assert.ok(!slotsAfterCreate.slots.some(slot => slot.startAt === oldStart));
+    assert.ok(slotsAfterMove.slots.some(slot => slot.startAt === oldStart && slot.endAt === booked.end_at.toISOString()));
+    assert.ok(slotsAfterCreate.slots.some(slot => slot.startAt === moveAt), "New interval was free before move");
+    assert.ok(slotsAfterMove.slots.every(slot => !overlaps(slot, moved)), "New occupied interval has no overlapping choices");
+    const unaffectedBeforeMove = slotsAfterCreate.slots.filter(slot => !overlaps(slot, booked) && !overlaps(slot, moved));
+    const unaffectedAfterMove = slotsAfterMove.slots.filter(slot => !overlaps(slot, booked) && !overlaps(slot, moved));
+    assert.ok(unaffectedBeforeMove.length > 0);
+    assert.deepEqual(unaffectedAfterMove, unaffectedBeforeMove, "Unaffected choices are unchanged");
+    const movedExpectedLabels = await evaluate(moveOwnerCdp,
+      "("+JSON.stringify(slotsAfterMove.slots)+").map(s=>new Intl.DateTimeFormat('ru-RU',{timeZone:"+JSON.stringify(BRANCH_ZONE)+",hour:'2-digit',minute:'2-digit',timeZoneName:'shortOffset'}).format(new Date(s.startAt)))");
+    const movedRenderedLabels = await evaluate(moveOwnerCdp,
+      "[...document.querySelectorAll("+JSON.stringify(panel+" .customer-slot-choice")+")].map(b=>b.textContent.trim())");
+    assert.deepEqual(movedRenderedLabels, movedExpectedLabels, "Fresh Chromium choices match the actual post-move HTTP response");
+    assert.equal(freshSlotCreatePosts, beforeMoveSearchPosts, "Fresh availability must not create a Booking");
+    assert.deepEqual((await readMovedAvailabilityBooking()).rows, movedAvailabilityBefore.rows, "Fresh search does not mutate the moved Booking");
+    assert.deepEqual(await readMoveEffects(), moveEvidence.rows[0], "Fresh search does not add move effects");
+    console.log("PASS fresh customer availability after confirmed move: same resource/date, HTTP 200, old interval released, new interval occupied, unaffected slots and UI match, no Booking mutation.");
     moveOwnerCdp.close();
     moveOwnerCdp = undefined;
     await moveOwnerBrowser.send("Target.disposeBrowserContext", { browserContextId: moveOwnerContext });
