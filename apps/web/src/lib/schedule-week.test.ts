@@ -14,7 +14,15 @@ function draft(
   startAt: string,
   endAt: string,
 ): ScheduleShift {
-  return { shiftId, staffId, locationId, startAt, endAt, active: false, revision: 0 };
+  return {
+    shiftId,
+    staffId,
+    locationId,
+    startAt,
+    endAt,
+    active: false,
+    revision: 0,
+  };
 }
 
 test("civil week begins on Monday across year boundaries", () => {
@@ -33,28 +41,58 @@ test("local midnight end is exclusive and overnight shifts span civil dates", ()
     shifts,
     new Map([["east", "Europe/Moscow"]]),
   );
-  assert.deepEqual(week.rows[0]?.cells[0]?.shifts.map((s) => s.shiftId), ["b"]);
+  assert.deepEqual(
+    week.rows[0]?.cells[0]?.shifts.map((s) => s.shiftId),
+    ["b"],
+  );
   assert.equal(week.rows[0]?.cells[1]?.shifts.length, 0);
 });
 
 test("distinct staff, multiple shifts and branch time zones retain identity", () => {
   const shifts = [
-    draft("late", "one", "east", "2026-12-06T22:00:00Z", "2026-12-06T23:00:00Z"),
-    draft("early", "one", "east", "2026-12-06T21:00:00Z", "2026-12-06T22:00:00Z"),
-    draft("west", "two", "west", "2026-12-07T01:00:00Z", "2026-12-07T02:00:00Z"),
-    draft("unknown", "three", "unknown", "2026-12-07T01:00:00Z", "2026-12-07T02:00:00Z"),
+    draft(
+      "late",
+      "one",
+      "east",
+      "2026-12-06T22:00:00Z",
+      "2026-12-06T23:00:00Z",
+    ),
+    draft(
+      "early",
+      "one",
+      "east",
+      "2026-12-06T21:00:00Z",
+      "2026-12-06T22:00:00Z",
+    ),
+    draft(
+      "west",
+      "two",
+      "west",
+      "2026-12-07T01:00:00Z",
+      "2026-12-07T02:00:00Z",
+    ),
+    draft(
+      "unknown",
+      "three",
+      "unknown",
+      "2026-12-07T01:00:00Z",
+      "2026-12-07T02:00:00Z",
+    ),
   ];
   const result = projectScheduleWeek(
     "2026-12-07",
     shifts,
-    new Map([["east", "Europe/Moscow"], ["west", "America/New_York"]]),
+    new Map([
+      ["east", "Europe/Moscow"],
+      ["west", "America/New_York"],
+    ]),
   );
   assert.equal(result.rows.length, 1);
   assert.equal(result.rows[0]?.staffId, "one");
-  assert.deepEqual(result.rows[0]?.cells[0]?.shifts.map((s) => s.shiftId), [
-    "early",
-    "late",
-  ]);
+  assert.deepEqual(
+    result.rows[0]?.cells[0]?.shifts.map((s) => s.shiftId),
+    ["early", "late"],
+  );
   assert.equal(result.unknownZoneCount, 1);
 });
 
@@ -68,8 +106,8 @@ test("DST fold keeps both UTC-ordered shifts on the same local day", () => {
     shifts,
     new Map([["ny", "America/New_York"]]),
   );
-  assert.deepEqual(result.rows[0]?.cells[6]?.shifts.map((s) => s.shiftId), [
-    "first",
-    "second",
-  ]);
+  assert.deepEqual(
+    result.rows[0]?.cells[6]?.shifts.map((s) => s.shiftId),
+    ["first", "second"],
+  );
 });
