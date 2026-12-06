@@ -181,8 +181,11 @@ async function checkAuthEntryWidth(cdp, screen) {
 // data or claim visual approval. Capture only checked, synthetic real states.
 const visualDir = resolve("apps/web/artifacts/real-runtime-visual");
 const visualWidths = [[320,568],[375,812],[768,900],[1366,900],[1440,900]];
+const authVisualWidths = visualWidths.filter(([width]) => [320,375,1366].includes(width));
 const visualStates = {
   "B-01-role-choice": { screen:"B-01", actor:"anonymous", state:"role-choice" },
+  "B-01-login": { screen:"B-01", actor:"anonymous", state:"telegram-login" },
+  "B-01-registration": { screen:"B-01", actor:"anonymous", state:"telegram-registration" },
   "B-03-empty-day": { screen:"B-03", actor:"owner", state:"authorized-empty-day" },
   "B-04-month": { screen:"B-04", actor:"owner", state:"authorized-month-summary" },
   "B-05-confirmed-detail": { screen:"B-05", actor:"owner", state:"confirmed-detail" },
@@ -195,13 +198,65 @@ const visualStates = {
   "C-06-confirmed": { screen:"C-06", actor:"customer", state:"server-confirmed-staging" },
 };
 const visualRecords = [];
+const authCaptureControls = {
+  "B-01-login": {
+    heading:"Вход в kuki",
+    labels:["Войти через Telegram","Создать учётную запись","Назад к выбору сценария"],
+  },
+  "B-01-registration": {
+    heading:"Создать учётную запись",
+    labels:["Зарегистрироваться через Telegram","Уже есть учётная запись? Войти","Назад к выбору сценария"],
+  },
+};
+function captureWidths(key) {
+  return Object.hasOwn(authCaptureControls,key) ? authVisualWidths : visualWidths;
+}
+
+async function checkAuthCapture(cdp, key, width) {
+  const expected = authCaptureControls[key];
+  await checkAuthEntryWidth(cdp,key+" "+width+"px");
+  const geometry = await evaluate(cdp,`(() => {
+    const root=document.documentElement;
+    const entry=document.querySelector(".identity-auth-entry");
+    const card=entry?.querySelector(".identity-auth-card");
+    if (!card) return null;
+    const buttons=[...card.querySelectorAll("button[data-slot=button]")];
+    return {heading:card.querySelector("#identity-auth-title")?.textContent.trim(),
+      usable:root.clientWidth,document:root.scrollWidth,body:document.body.scrollWidth,
+      scrollX,scrollY,viewportHeight:innerHeight,
+      controls:${JSON.stringify(expected.labels)}.map(label=>{
+        const matches=buttons.filter(node=>node.textContent.trim()===label);
+        const node=matches[0];
+        if(matches.length!==1||!node)return {label,count:matches.length};
+        const {left,right,top,bottom,width,height}=node.getBoundingClientRect();
+        const hit=document.elementFromPoint(left+width/2,top+height/2);
+        const range=document.createRange();
+        range.selectNodeContents(node);
+        const lines=[...range.getClientRects()];
+        return {label,count:1,left,right,top,bottom,width,height,
+          visible:node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}),
+          enabled:!node.disabled,hit:node.contains(hit),
+          textFits:lines.length>0&&lines.every(r=>r.left>=left-1&&r.right<=right+1&&r.top>=top-1&&r.bottom<=bottom+1)};
+      })};
+  })()`);
+  console.log("B01_AUTH_GEOMETRY "+JSON.stringify({key,width,geometry}));
+  assert.ok(geometry&&geometry.heading===expected.heading&&
+    geometry.document<=geometry.usable+1&&geometry.body<=geometry.usable+1&&
+    Math.abs(geometry.scrollX)<=1&&Math.abs(geometry.scrollY)<=1&&
+    geometry.controls.length===expected.labels.length&&
+    geometry.controls.every(c=>c.count===1&&c.visible&&c.enabled&&c.hit&&c.textFits&&
+      c.width>0&&c.height>0&&c.left>=-1&&c.right<=geometry.usable+1&&
+      c.top>=-1&&c.bottom<=geometry.viewportHeight+1),
+    "B-01 auth controls must be visible and reachable in capture: "+key+" "+width);
+  return geometry;
+}
 
 async function captureRealVisual(cdp, key) {
   assert.ok(Object.hasOwn(visualStates,key),"Unknown visual evidence state");
   const previous = await evaluate(cdp,"({width:innerWidth,height:innerHeight,x:scrollX,y:scrollY})");
   const priorPanelScroll = await evaluate(cdp,"document.querySelector('dialog[open]')?.scrollTop ?? 0");
   try {
-    for (const [width,height] of visualWidths) {
+    for (const [width,height] of captureWidths(key)) {
       await viewport(cdp,width,height);
       const metadata = await evaluate(cdp,`(async()=>{
         window.scrollTo(0,0);
@@ -304,6 +359,8 @@ async function captureRealVisual(cdp, key) {
           assert.ok(feed.bottom<=support.top+1, "Overview narrow viewport must put the feed first");
         }
       }
+      const authGeometry=Object.hasOwn(authCaptureControls,key)
+        ? await checkAuthCapture(cdp,key,width) : undefined;
       const screenshot=await cdp.send("Page.captureScreenshot",{
         format:"png",fromSurface:true,captureBeyondViewport:false,
       });
@@ -319,7 +376,8 @@ async function captureRealVisual(cdp, key) {
       delete metadata.route;
       const publicRoute=["/","/overview","/calendar","/services","/staff","/schedule","/locations"].includes(route)?route:"other";
       visualRecords.push({key,...visualStates[key],route:publicRoute,file,...metadata,
-        actual:"CAPTURED",reference:"NOT RUN",diff:"NOT RUN",visualAcceptance:"NOT RUN"});
+        actual:"CAPTURED",reference:"NOT RUN",diff:"NOT RUN",visualAcceptance:"NOT RUN",
+        ...(authGeometry ? {authGeometry} : {})});
       if (key === "B-06-service-directory" && width === 320) {
         // Preserve the ordinary top-of-page image; additionally show the
         // actual first service and its edit action after vertical scrolling.
@@ -379,9 +437,9 @@ async function captureRealVisual(cdp, key) {
 }
 
 async function writeRealVisualManifest(cdp) {
-  assert.equal(visualRecords.length,Object.keys(visualStates).length*visualWidths.length);
+  assert.equal(visualRecords.length,Object.keys(visualStates).reduce((total,key)=>total+captureWidths(key).length,0));
   for (const key of Object.keys(visualStates)) {
-    assert.deepEqual(visualRecords.filter(r=>r.key===key).map(r=>r.width),visualWidths.map(v=>v[0]));
+    assert.deepEqual(visualRecords.filter(r=>r.key===key).map(r=>r.width),captureWidths(key).map(v=>v[0]));
   }
   const browser=await cdp.send("Browser.getVersion");
   writeFileSync(join(visualDir,"manifest.json"),JSON.stringify({
@@ -801,6 +859,8 @@ async function main() {
       await checkAuthEntryWidth(cdp,"B-01 login "+width+"px");
     }
     await viewport(cdp,375,812);
+    await requireDom(cdp,"B-01 login capture ready","[...document.querySelectorAll('.identity-auth-entry button')].some(b=>b.textContent.trim()==='Войти через Telegram'&&!b.disabled)");
+    await captureRealVisual(cdp,"B-01-login");
     await button(cdp, "Создать учётную запись");
     await requireDom(cdp,"registration heading focused","document.activeElement?.id==='identity-auth-title' && document.activeElement.textContent==='Создать учётную запись'");
     for (const [width,height] of [[320,568],[375,812],[1280,800]]) {
@@ -809,6 +869,7 @@ async function main() {
     }
     await viewport(cdp,375,812);
     await requireDom(cdp, "single Telegram registration action", "[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Зарегистрироваться через Telegram').length===1");
+    await captureRealVisual(cdp,"B-01-registration");
     await evaluate(cdp, "window.__cookieOrganizationLookupCount=0;const nativeFetch=window.fetch.bind(window);window.fetch=(input,init)=>{const path=new URL(String(input),window.location.href).pathname;if(path==='/v1/auth/identity/organizations'&&window.__cookieOrganizationLookupCount++===0)return Promise.resolve(new Response(null,{status:503}));return nativeFetch(input,init);};");
     await button(cdp, "Зарегистрироваться через Telegram");
     await requireDom(cdp, "organization lookup failure keeps workspace creation closed",
