@@ -45,6 +45,7 @@
   let pendingKey = "";
   let publicationPending = false;
   let query = "";
+  let filtersExpanded = false;
   let filterLocationId = "";
   let status: "all" | "bookable" | "draft" = "all";
   const statusOptions = [
@@ -247,7 +248,20 @@
           <span><strong>{activatedCount}</strong> активировано</span>
           <span><strong>{staff.length - activatedCount}</strong> черновиков</span>
         </p>
-        <div class="staff-directory" aria-label="Фильтры мастеров">
+        <Button
+          type="button"
+          variant="outline"
+          class="rhythm-action rhythm-action--secondary team-filter-toggle"
+          aria-expanded={filtersExpanded}
+          aria-controls="team-filter-fields"
+          onclick={() => filtersExpanded = !filtersExpanded}
+        >
+          Фильтры · {visibleStaff.length} из {staff.length}
+          {#if normalizedQuery || filterLocationId || status !== "all"} · применены{/if}
+          <span aria-hidden="true">{filtersExpanded ? "⌃" : "⌄"}</span>
+        </Button>
+        <div id="team-filter-fields" class="staff-directory" class:filters-collapsed={!filtersExpanded}
+          aria-label="Фильтры мастеров">
           <label class="field">Поиск мастеров
             <Input type="search" bind:value={query} placeholder="Имя или специализация" />
           </label>
@@ -351,6 +365,21 @@
       margin: 0;
       gap: 4px;
       min-width: 0;
+    }
+  }
+  .team-directory :global(.team-filter-toggle) {
+    display: none;
+  }
+  @media (max-width: 360px) {
+    .team-directory :global(.team-filter-toggle) {
+      display: inline-flex;
+      width: 100%;
+      min-height: var(--rhythm-control-height);
+      margin-bottom: 12px;
+      white-space: normal;
+    }
+    .staff-directory.filters-collapsed {
+      display: none;
     }
   }
   .team-filter-status {

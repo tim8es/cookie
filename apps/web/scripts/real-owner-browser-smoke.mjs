@@ -1202,6 +1202,21 @@ async function main() {
         const root=document.documentElement;
         return root.scrollWidth<=root.clientWidth+1&&document.body.scrollWidth<=root.clientWidth+1;
       })()`);
+      if(width === 320) {
+        await requireDom(cdp,"team shows the first record before scrolling at 320px",`(()=>{
+          const first=document.querySelector('.team-directory [data-component=RecordRow]');
+          const toggle=document.querySelector('.team-filter-toggle');
+          return !!first&&first.getBoundingClientRect().top<innerHeight&&toggle?.getAttribute('aria-expanded')==='false'&&!document.querySelector('#team-filter-fields')?.checkVisibility();
+        })()`);
+        await evaluate(cdp,"document.querySelector('.team-filter-toggle').focus()");
+        for (const type of ["keyDown","keyUp"]) await cdp.send("Input.dispatchKeyEvent", {type,key:"Enter",code:"Enter",windowsVirtualKeyCode:13,...(type==="keyDown"?{text:"\r",unmodifiedText:"\r"}:{})});
+        await requireDom(cdp,"team filters open by keyboard",
+          "document.querySelector('.team-filter-toggle')?.getAttribute('aria-expanded')==='true'&&document.querySelector('#team-filter-fields')?.checkVisibility()");
+        await checkLabeledControls(cdp,"expanded team filters at 320px");
+        for (const type of ["keyDown","keyUp"]) await cdp.send("Input.dispatchKeyEvent", {type,key:"Enter",code:"Enter",windowsVirtualKeyCode:13,...(type==="keyDown"?{text:"\r",unmodifiedText:"\r"}:{})});
+        await requireDom(cdp,"team filters close by keyboard",
+          "document.querySelector('.team-filter-toggle')?.getAttribute('aria-expanded')==='false'&&!document.querySelector('#team-filter-fields')?.checkVisibility()");
+      }
       await checkLabeledControls(cdp,"RC9.4 staff directory "+width+"px");
       const geometry=await evaluate(cdp,`(()=>{
         const directory=document.querySelector('.team-directory')?.getBoundingClientRect();
