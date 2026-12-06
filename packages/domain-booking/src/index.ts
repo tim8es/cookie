@@ -12,6 +12,8 @@ export {
 export {
   listOwnStagingBookings,
   readOwnStagingBookingPolicy,
+  readOwnStagingBookingCapability,
+  type BookingSelfServiceCapability,
 } from "./staging-customer-history.js";
 export {
   cancelStagingCustomerBooking,

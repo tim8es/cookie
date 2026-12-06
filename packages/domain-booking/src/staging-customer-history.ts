@@ -10,7 +10,11 @@ import {
   projectBookingSelfServicePolicy,
   type BookingSelfServicePolicy,
 } from "./policy-capability-projection.js";
-import { readBookingPolicySnapshot } from "./policy-snapshot.js";
+import {
+  readBookingPolicySnapshot,
+  evaluateBookingPolicyDeadline,
+  type BookingPolicyDeadline,
+} from "./policy-snapshot.js";
 
 interface BookingRow extends QueryResultRow {
   booking_id: string;
@@ -111,4 +115,97 @@ export async function readOwnStagingBookingPolicy(
     throw new AuthorizationDeniedError();
   }
   return policy === null ? null : projectBookingSelfServicePolicy(policy);
+}
+
+type BookingActionCapability =
+  | BookingPolicyDeadline
+  | { readonly kind: "not-confirmed" | "not-permitted" };
+
+export interface BookingSelfServiceCapability {
+  readonly cancellation: BookingActionCapability;
+  readonly reschedule: BookingActionCapability;
+}
+
+/** Advisory only; caller owns the transaction. Commands revalidate on write. */
+export async function readOwnStagingBookingCapability(
+  client: PoolClient,
+  actor: TrustedActor,
+  bookingId: string,
+): Promise<BookingSelfServiceCapability | null> {
+  const context = await readStagingCustomerContext(client, actor);
+  const resource = {
+    kind: "customer-self" as const,
+    tenantId: actor.tenantId,
+    clientIdentityId: actor.identityId,
+  };
+  await requireTenantPermission(
+    client,
+    actor,
+    resource,
+    "staging.customer.bookings.read",
+  );
+  const result = await client.query<{
+    booking_id: string;
+    status: string;
+    start_at: Date;
+  }>(
+    `SELECT id::text AS booking_id,status,start_at FROM cookie_booking.bookings
+      WHERE tenant_id=$1::uuid AND customer_id=$2::uuid AND id=$3::uuid`,
+    [context.tenantId, context.customerId, bookingId],
+  );
+  const own = result.rows[0];
+  let capability: BookingSelfServiceCapability | null = null;
+  if (own && own.status !== "Confirmed") {
+    capability = {
+      cancellation: { kind: "not-confirmed" },
+      reschedule: { kind: "not-confirmed" },
+    };
+  } else if (own) {
+    const permitted = async (operation: "cancel" | "reschedule") => {
+      try {
+        await requireTenantPermission(
+          client,
+          actor,
+          resource,
+          `staging.customer.booking.${operation}`,
+        );
+        return true;
+      } catch (error) {
+        if (error instanceof AuthorizationDeniedError) return false;
+        throw error;
+      }
+    };
+    const canCancel = await permitted("cancel");
+    const canMove = await permitted("reschedule");
+    const policy = await readBookingPolicySnapshot(
+      client,
+      context.tenantId,
+      own.booking_id,
+    );
+    const clock = await client.query<{ now: Date }>(
+      "SELECT clock_timestamp() AS now",
+    );
+    const now = clock.rows[0]?.now;
+    capability = {
+      cancellation: !canCancel
+        ? { kind: "not-permitted" }
+        : now
+          ? evaluateBookingPolicyDeadline(policy, "cancel", now, own.start_at)
+          : { kind: "unknown" },
+      reschedule: !canMove
+        ? { kind: "not-permitted" }
+        : now
+          ? evaluateBookingPolicyDeadline(
+              policy,
+              "reschedule",
+              now,
+              own.start_at,
+            )
+          : { kind: "unknown" },
+    };
+  }
+  const current = await readStagingCustomerContext(client, actor);
+  if (current.customerId !== context.customerId)
+    throw new AuthorizationDeniedError();
+  return capability;
 }

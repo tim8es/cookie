@@ -563,6 +563,52 @@ test(
             },
             payload,
           });
+        const capabilityPath = (id: string) =>
+          prefix + "/staging-customer-bookings/" + id + "/capability";
+        const capabilityOf = (id: string, accessToken: string | null = token) =>
+          snapshotApp.inject({
+            method: "GET",
+            url: capabilityPath(id),
+            ...(accessToken
+              ? { headers: { authorization: "Bearer " + accessToken } }
+              : {}),
+          });
+        const capRoute = "staging-customer-bookings/{bookingId}/capability";
+        const expectCapability = async (
+          id: string,
+          cancellation: string,
+          reschedule: string,
+        ) => {
+          const response = await capabilityOf(id);
+          assertStagingBookingResponse(capRoute, "get", 200, response);
+          assert.deepEqual(response.json(), { cancellation, reschedule });
+        };
+        await expectCapability(legacy.bookingId, "legacy", "legacy");
+        await expectCapability(noRule.bookingId, "no-rule", "within-deadline");
+        await expectCapability(
+          expired.bookingId,
+          "deadline-passed",
+          "within-deadline",
+        );
+        assertStagingBookingResponse(
+          capRoute,
+          "get",
+          401,
+          await capabilityOf(legacy.bookingId, null),
+        );
+        const unknown = await capabilityOf(randomUUID());
+        assertStagingBookingResponse(capRoute, "get", 404, unknown);
+        assert.deepEqual(unknown.json(), { error: "BOOKING_NOT_FOUND" });
+        assert.equal(
+          (
+            await app.inject({
+              method: "GET",
+              url: capabilityPath(legacy.bookingId),
+              headers: { authorization: "Bearer " + token },
+            })
+          ).statusCode,
+          404,
+        );
         const body = { ...selection, startAt: date + "T10:00:00.000Z" };
         const createKey = randomUUID();
         const created = await snapshotPost(
@@ -594,6 +640,7 @@ test(
           ).json(),
           created.json(),
         );
+        await expectCapability(id, "within-deadline", "within-deadline");
         const movePath = "/staging-customer-reschedule/" + id;
         const moveBody = { newStartAt: date + "T11:15:00.000Z" };
         const snapshotSlots = (booking: string) =>
@@ -652,6 +699,7 @@ test(
           kind: "snapshot",
           snapshot: { cancelCutoffMinutes: 0, rescheduleCutoffMinutes: 0 },
         });
+        await expectCapability(id, "not-confirmed", "not-confirmed");
         const beforeHttpDenied = await ledger();
         for (const target of [legacy.bookingId, noRule.bookingId]) {
           const denied = await snapshotPost(
