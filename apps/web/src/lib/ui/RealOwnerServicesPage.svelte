@@ -26,6 +26,9 @@
   export let session: VerifiedOwnerSession;
   export let reads: OwnerReads;
 
+  // Explicit build-time opt-in for the closed synthetic staging artifact.
+  const servicePolicyEnabled = import.meta.env.MODE === "owner-policy-staging";
+
   let editor: ServiceForm | undefined;
 
   let services: RealService[] = [];
@@ -59,6 +62,11 @@
   let editing: RealService | null = null;
   let stale = false;
   let uncertain = false;
+
+  $: policyService = servicePolicyEnabled && loaded && !loading && !saving && !stale && !uncertain && editing
+    ? services.find(service => service.id === editing?.id &&
+        service.revision === editing?.revision && !service.active)
+    : undefined;
 
   const priceFormatter = new Intl.NumberFormat("ru-RU", {
     style: "currency",
@@ -292,6 +300,19 @@
       onCancelEdit={resetForm}
       frozen={uncertain}
     />
+    {#if policyService}
+      {#key policyService.id}
+        {#await import("./OwnerServiceBookingOverridePanel.svelte")}
+          <p role="status">Загружаем настройки записи…</p>
+        {:then module}
+          <svelte:component this={module.default} enabled={true} {session}
+            serviceId={policyService.id} serviceName={policyService.displayName}
+            fetcher={reads.fetch} />
+        {:catch}
+          <p role="alert">Не удалось открыть настройки записи.</p>
+        {/await}
+      {/key}
+    {/if}
     {#if stale}
       <p class="owner-form-note">Обновите список и выберите актуальный черновик или отмените редактирование.</p>
       <Button type="button" variant="outline" onclick={resetForm}>Сбросить форму</Button>

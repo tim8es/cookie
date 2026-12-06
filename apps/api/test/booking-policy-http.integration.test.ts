@@ -16,6 +16,10 @@ import { linkVerifiedTelegramOwner } from "../../../packages/platform-identity/s
 import { runMigrations } from "../../../packages/platform-db/src/migrations.js";
 import { createApp } from "../src/app.js";
 import { withTenantPermission } from "../src/protected-tenant-transaction.js";
+import {
+  ownerBookingPolicyRuntimeOptions,
+  parseControlledBookingPolicyMode,
+} from "../src/staging-booking-policy-mode.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -45,11 +49,21 @@ test(
       audience: "cookie-web",
       ttlSeconds: 900,
     });
+    const dependencies = { pool, verifier: sessions };
     const app = createApp(pool, {
       telegramAuthRoutes: { sessions },
-      ownerBookingPolicyRoutes: { pool, verifier: sessions },
+      ...ownerBookingPolicyRuntimeOptions(
+        parseControlledBookingPolicyMode("enabled", true, false, "127.0.0.1"),
+        dependencies,
+      ),
     });
-    const disabled = createApp(pool, { telegramAuthRoutes: { sessions } });
+    const disabled = createApp(pool, {
+      telegramAuthRoutes: { sessions },
+      ...ownerBookingPolicyRuntimeOptions(
+        parseControlledBookingPolicyMode(undefined, true, false, "127.0.0.1"),
+        dependencies,
+      ),
+    });
     try {
       await runMigrations(pool, resolve(process.cwd(), "db/migrations"));
       const identity = async () => {
