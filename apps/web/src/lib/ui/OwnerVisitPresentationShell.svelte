@@ -153,7 +153,9 @@
     letter-spacing: -0.025em;
   }
   .owner-visit-shell.reschedule .owner-visit-shell-header h2 {
+    font-family: var(--cookie-font-editorial);
     font-size: clamp(30px, 3.25vw, 42px);
+    font-weight: 400;
     line-height: 1.1;
     letter-spacing: -0.035em;
   }
