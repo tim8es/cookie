@@ -27,7 +27,8 @@
   export let reads: OwnerReads;
 
   // Explicit build-time opt-in for the closed synthetic staging artifact.
-  const servicePolicyEnabled = import.meta.env.MODE === "owner-policy-staging";
+  const servicePolicyEnabled = import.meta.env.MODE === "owner-policy-staging" ||
+    import.meta.env.MODE === "booking-policy-staging";
 
   let editor: ServiceForm | undefined;
 
