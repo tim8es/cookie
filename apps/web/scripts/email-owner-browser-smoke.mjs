@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -39,6 +39,130 @@ async function button(cdp, label) {
   const target = `[...document.querySelectorAll('button')].find(b=>b.getClientRects().length&&!b.disabled&&b.textContent.trim()===${JSON.stringify(label)})`;
   await requireDom(cdp, "enabled button: " + label, target);
   assert.equal(await evaluate(cdp, `(()=>{const b=${target};if(!b)return false;b.click();return true;})()`), true);
+}
+
+// Only the two empty anonymous forms, before the first mail request.
+const emailVisualDir = resolve("apps/web/artifacts/real-runtime-visual");
+const emailVisualWidths = [[320,568],[375,812],[1366,900]];
+const emailVisualStates = {
+  "B-01-email-login": {
+    heading: "Вход в kuki",
+    inputs: ["identity-email", "identity-password"],
+    buttons: ["Войти по email", "Создать учётную запись", "Забыли пароль?", "Назад к выбору сценария"],
+    state: "email-login",
+  },
+  "B-01-email-registration": {
+    heading: "Создать учётную запись",
+    inputs: ["identity-email"],
+    buttons: ["Отправить письмо для регистрации", "Уже есть учётная запись? Войти", "Назад к выбору сценария"],
+    state: "email-registration",
+  },
+};
+
+async function captureEmailVisual(cdp, key, records) {
+  const expected = emailVisualStates[key];
+  assert.ok(expected);
+  const previous = await evaluate(cdp, "({width:innerWidth,height:innerHeight,x:scrollX,y:scrollY})");
+  try {
+    for (const [width,height] of emailVisualWidths) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width,height,deviceScaleFactor:1,mobile:false });
+      const geometry = await evaluate(cdp,`(async()=>{
+        const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        await document.fonts.ready;
+        window.scrollTo(0,0);
+        await frame();
+        const root=document.documentElement;
+        const card=document.querySelector(".identity-auth-entry .identity-auth-card");
+        const expected=${JSON.stringify(expected)};
+        const inputs=[...(card?.querySelectorAll("input")??[])];
+        const buttons=[...(card?.querySelectorAll("button[data-slot=button]")??[])];
+        // Fail closed before screenshots. Never serialize input values, URLs,
+        // page text, mail, cookies, request contents, or authentication proofs.
+        if(!card||location.pathname!=="/"||location.search||location.hash||
+          card.querySelector("#identity-auth-title")?.textContent.trim()!==expected.heading||
+          inputs.length!==expected.inputs.length||inputs.some(node=>node.value!==""||!expected.inputs.includes(node.id))||
+          buttons.length!==expected.buttons.length||
+          expected.buttons.some(label=>buttons.filter(node=>node.textContent.trim()===label).length!==1))return null;
+        const nodes=[
+          ...expected.inputs.map(id=>({id,node:inputs.find(n=>n.id===id)})),
+          ...expected.buttons.map(label=>({id:label,node:buttons.find(n=>n.textContent.trim()===label)})),
+        ];
+        const controls=nodes.map(({id,node})=>{
+          const {left,right,top,bottom,width,height}=node.getBoundingClientRect();
+          const range=document.createRange();
+          range.selectNodeContents(node);
+          const lines=[...range.getClientRects()];
+          return {id,left,right,top,bottom,width,height,
+            visible:node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}),
+            enabled:!node.disabled,
+            labeled:node.tagName==="BUTTON"||Boolean(node.labels?.length),
+            textFits:node.tagName==="INPUT"||lines.length>0&&lines.every(r=>r.left>=left-1&&r.right<=right+1&&r.top>=top-1&&r.bottom<=bottom+1),
+            inInitialViewport:top>=-1&&bottom<=innerHeight+1};
+        });
+        // Diagnose reachability by ordinary vertical scrolling, not CSS/DOM
+        // manipulation. Keep the PNG at the original top-of-page viewport.
+        for(let i=0;i<nodes.length;i++){
+          const node=nodes[i].node;
+          node.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"});
+          await frame();
+          const r=node.getBoundingClientRect();
+          controls[i].reachable=node.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+        }
+        window.scrollTo(0,0);
+        await frame();
+        return {width:innerWidth,height:innerHeight,dpr:devicePixelRatio,
+          usable:root.clientWidth,document:root.scrollWidth,body:document.body.scrollWidth,
+          documentHeight:root.scrollHeight,scrollX,scrollY,controls};
+      })()`);
+      assert.ok(geometry,"Expected empty email-only form before capture");
+      assert.equal(geometry.width,width);
+      assert.equal(geometry.height,height);
+      assert.equal(geometry.dpr,1);
+      assert.equal(geometry.scrollX,0);
+      assert.equal(geometry.scrollY,0);
+      // Layout measurements are diagnostic: preserve genuine evidence even
+      // when a control requires scrolling or reveals a product layout defect.
+      const screenshot = await cdp.send("Page.captureScreenshot", {
+        format:"png",fromSurface:true,captureBeyondViewport:false,
+      });
+      const png=Buffer.from(screenshot.data,"base64");
+      assert.ok(png.length>1500,"Empty email evidence");
+      assert.equal(png.readUInt32BE(16),width);
+      assert.equal(png.readUInt32BE(20),height);
+      const file=key+"-"+width+".png";
+      assert.ok(!records.some(record=>record.file===file),"Duplicate email evidence");
+      mkdirSync(emailVisualDir,{recursive:true});
+      writeFileSync(join(emailVisualDir,file),png);
+      records.push({key,screen:"B-01",actor:"anonymous",state:expected.state,file,
+        width,height,actual:"CAPTURED",reference:"NOT RUN",diff:"NOT RUN",visualAcceptance:"NOT RUN",geometry});
+      console.log("B01_EMAIL_GEOMETRY "+JSON.stringify({key,width,geometry}));
+    }
+  } finally {
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width:previous.width,height:previous.height,deviceScaleFactor:1,mobile:false,
+    });
+    await evaluate(cdp,`window.scrollTo(${previous.x},${previous.y})`);
+  }
+}
+
+async function writeEmailVisualManifest(cdp, records) {
+  assert.equal(records.length,6);
+  for(const key of Object.keys(emailVisualStates)){
+    assert.deepEqual(records.filter(record=>record.key===key).map(record=>record.width),emailVisualWidths.map(([width])=>width));
+  }
+  const testedSha=process.env.GITHUB_SHA??null;
+  const mainManifest=join(emailVisualDir,"manifest.json");
+  let sourceHead=null;
+  if(testedSha&&existsSync(mainManifest)){
+    const prior=JSON.parse(readFileSync(mainManifest,"utf8"));
+    if(prior.testedSha===testedSha&&/^[a-f0-9]{40}$/.test(prior.sourceHead??""))sourceHead=prior.sourceHead;
+  }
+  const browser=await cdp.send("Browser.getVersion");
+  writeFileSync(join(emailVisualDir,"email-manifest.json"),JSON.stringify({
+    sourceHead,testedSha,browser:browser.product,
+    mode:"real-compiled-synthetic-postgresql-email-only",referenceRevision:"RC9.4",
+    visualAcceptance:"NOT RUN",records,
+  },null,2)+"\n");
 }
 
 let phase = "CI guard";
@@ -145,8 +269,16 @@ async function main() {
 
     phase = "signup request and actual MIME delivery";
     await button(cdp, "Я представляю бизнес");
+    phase = "empty email login capture";
+    const emailVisualRecords=[];
+    await requireDom(cdp, "email-only login", "document.querySelector('#identity-email:not(:disabled)') && document.querySelector('#identity-password:not(:disabled)') && ![...document.querySelectorAll('button')].some(b=>b.textContent.includes('через Telegram'))");
+    await captureEmailVisual(cdp,"B-01-email-login",emailVisualRecords);
     await button(cdp, "Создать учётную запись");
     await requireDom(cdp, "email-only registration", "document.querySelector('#identity-email:not(:disabled)') && ![...document.querySelectorAll('button')].some(b=>b.textContent.includes('через Telegram'))");
+    phase = "empty email registration capture";
+    await captureEmailVisual(cdp,"B-01-email-registration",emailVisualRecords);
+    await writeEmailVisualManifest(cdp,emailVisualRecords);
+    phase = "signup request and actual MIME delivery";
     await fill(cdp, "#identity-email", email);
     let marker = responses.length;
     await button(cdp, "Отправить письмо для регистрации");
