@@ -56,7 +56,7 @@ async function main() {
   };
   let api, chrome, dir, cdp, script;
   let tenant;
-  const failures = [], runtimeErrors = [], external = [], responses = [];
+  const runtimeErrors = [], external = [], responses = [];
   try {
     await runMigrations(pool, resolve("db/migrations"));
     const identityId = randomUUID();
@@ -108,8 +108,8 @@ async function main() {
     assert.equal(exchange.status, 201, "synthetic owner fixture login");
     const token = (await exchange.json()).accessToken;
     assert.equal(typeof token, "string");
-    // Real authenticated HTTP only for catalog/schedule fixture and explicitly
-    // marked diagnostic continuation. Policy forms and customer actions use UI.
+    // Real authenticated HTTP for catalog/schedule fixtures, readback and
+    // owner-assisted B move only. Policy forms and customer actions use UI.
     const request = async (method, path, body, status = 200) => {
       const result = await fetch(origin + "v1/organizations/" + tenant + path, {
         method,
@@ -125,9 +125,6 @@ async function main() {
     const post = (path, body, status = 201) => request("POST", path, body, status);
     const serviceInput = name => ({ displayName: name, durationMinutes: 60, basePriceKopecks: 100000 });
     const service = (await post("/services", serviceInput("Synthetic policy service"))).service;
-    // A separate unpublished draft provides the existing common salon form
-    // even after the actual bookable service has been activated.
-    await post("/services", serviceInput("Synthetic settings draft"));
     const staff = [];
     for (const label of ["A", "B"]) {
       staff.push((await post("/staff", {
@@ -206,12 +203,13 @@ async function main() {
     };
     const panel = '[aria-label="Настройки записи: проверочный режим"]';
     const serviceEdit = name => 'button[aria-label="Изменить услугу: ' + name + '"]';
+    const activePolicyEdit = name => 'button[aria-label="Правила записи: ' + name + '"]';
     const openServices = async () => {
       await click('.real-owner-nav button[data-screen="services"]');
       await requireDom(cdp, "service catalog", q(".list-items") + "?.innerText.includes('Synthetic policy service')");
     };
-    const openPolicy = async name => {
-      await click(serviceEdit(name));
+    const openPolicy = async (name, active = false) => {
+      await click(active ? activePolicyEdit(name) : serviceEdit(name));
       await button("Загрузить актуальные настройки", panel);
       await requireDom(cdp, "policy form loaded", q(panel + ' input[name="customerCancelCutoffMinutes"]'));
     };
@@ -293,25 +291,39 @@ async function main() {
 
     await login(false);
     await openServices();
-    // This is a strict acceptance assertion, reported at the end so the
-    // independent history diagnostic can still run on real persisted records.
-    const editActive = await evaluate(cdp, "Boolean(" + q(serviceEdit("Synthetic policy service")) + ")");
-    if (editActive) {
-      await openPolicy("Synthetic policy service");
-      await saveBase(90, 240);
-      await saveOverride(null);
-    } else {
-      failures.push("Active service has no ordinary UI entry to restore policy inheritance");
-      console.error("BLOCKED #285 owner UI: published service cannot be opened for policy editing");
-      await openPolicy("Synthetic settings draft");
-      await saveBase(90, 240);
-      // Diagnostic continuation only. Never count this API fallback as UI PASS.
-      await request("PUT", "/services/" + service.id + "/booking-policy", {
-        expectedRevision: 1, expectedTenantRevision: 2,
-        config: { customerCancelCutoffMinutes: null, customerRescheduleCutoffMinutes: null },
-      });
-      console.log("#285 DIAGNOSTIC: service inheritance reset by authorized fixture HTTP, not UI");
-    }
+    const catalogBeforePolicy = (await pool.query(
+      "SELECT id::text,display_name,duration_minutes,base_price_kopecks::text,post_service_buffer_minutes,active,draft_revision FROM cookie_catalog.services WHERE tenant_id=$1::uuid AND id=$2::uuid",
+      [tenant, service.id],
+    )).rows;
+    assert.equal(catalogBeforePolicy.length, 1);
+    assert.equal(catalogBeforePolicy[0].active, true);
+    assert.equal(await evaluate(cdp, "Boolean(" + q(serviceEdit("Synthetic policy service")) + ")"), false,
+      "Published service must not expose the draft catalog editor");
+    await openPolicy("Synthetic policy service", true);
+    const assertPolicyOnly = async () => {
+      await requireDom(cdp, "published policy-only editor", q('[aria-label="Правила опубликованной услуги"]') + " && !" + q(".owner-form-panel"));
+      assert.equal(await evaluate(cdp, "Boolean(" + buttons("Сохранить изменения") + ")"), false);
+      assert.equal(await evaluate(cdp, "Boolean(" + buttons("Сохранить черновик") + ")"), false);
+    };
+    await assertPolicyOnly();
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+    await assertPolicyOnly();
+    await saveBase(90, 240);
+    await saveOverride(null);
+    await button("Закрыть правила записи");
+    await requireDom(cdp, "policy editor closed", "!" + q(panel) + " && " + q(".owner-form-panel"));
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    await openPolicy("Synthetic policy service", true);
+    await assertPolicyOnly();
+    assert.equal(await evaluate(cdp, q(panel + " fieldset:nth-of-type(2) select") + "?.value"), "inherit");
+    const restored = await request("GET", "/services/" + service.id + "/booking-policy");
+    assert.equal(restored.override.customerCancelCutoffMinutes, null);
+    assert.equal(restored.override.customerRescheduleCutoffMinutes, null);
+    assert.deepEqual((await pool.query(
+      "SELECT id::text,display_name,duration_minutes,base_price_kopecks::text,post_service_buffer_minutes,active,draft_revision FROM cookie_catalog.services WHERE tenant_id=$1::uuid AND id=$2::uuid",
+      [tenant, service.id],
+    )).rows, catalogBeforePolicy, "Policy changes must not mutate published catalog fields or revision");
+    console.log("#285 browser: published service inheritance restored through UI; catalog fields unchanged");
     await logout(false);
     await login(true);
     const b = await create("B", staff[1].id);
@@ -351,6 +363,7 @@ async function main() {
     // Owner assistance is an ordinary authorized fixture command, not a
     // customer action or a claim that the owner calendar UI was exercised.
     await post("/owner-calendar/" + b + "/reschedule?locationId=" + owner.locationId, { newStartAt: early }, 200);
+    console.log("#285 fixture: B moved by authorized owner HTTP, not owner calendar UI");
     await button("Обновить записи");
     await requireDom(cdp, "refreshed B start", q(row(b) + " time") + "?.dateTime===" + JSON.stringify(early));
     // Refresh may preserve the selected row. Close it before reopening.
@@ -373,9 +386,7 @@ async function main() {
     assert.deepEqual(await snapshots(), expected);
     assert.deepEqual(runtimeErrors, []);
     assert.deepEqual(external, []);
-    console.log("#285 history diagnostic PASS: A/B browser create, server capabilities, A move/cancel, B salon handoff");
-    assert.deepEqual(failures, [], "Full browser acceptance blocked; fixture continuation is not owner UI acceptance");
-    console.log("PASS #285 complete booking policy browser journey");
+    console.log("PASS #285 browser: owner policy edits and inheritance, A/B create and history, A move/cancel, B salon handoff; B owner-assisted move via fixture HTTP");
   } finally {
     try {
       cdp?.close();
