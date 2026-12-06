@@ -299,7 +299,7 @@
   {/snippet}
 </PageHeader>
 
-<section bind:this={calendarRoot} tabindex="-1" class="card owner-calendar" class:owner-calendar-is-week={!monthMode && days === 7} aria-label="Календарь записей владельца">
+<section bind:this={calendarRoot} tabindex="-1" class="card owner-calendar" class:owner-calendar-is-day={!monthMode && days === 1} class:owner-calendar-is-week={!monthMode && days === 7} aria-label="Календарь записей владельца">
   {#if branches.length}
     <div class="calendar-toolbar">
       <label class="field">Филиал
