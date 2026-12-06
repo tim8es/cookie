@@ -15,3 +15,88 @@
 .onboarding-shell .atelier-welcome .welcome-form { padding: clamp(34px, 5vw, 76px); }
 .onboarding-shell .footer { padding-top: 19px; }
 
+/* RC9.4 B-01 entry header: anonymous business auth only. */
+.main-area:has(> .content > .identity-auth-page.identity-auth-owner-entry) > .onboarding-header {
+  width: 100%;
+  max-width: 1280px;
+  height: auto;
+  min-height: 0;
+  margin: 0 auto;
+  padding: 20px 32px;
+  box-sizing: border-box;
+  background: transparent;
+  border: 0;
+}
+
+.main-area:has(> .content > .identity-auth-page.identity-auth-owner-entry) > .onboarding-header .onboarding-brand {
+  gap: 0;
+  color: #47334e;
+  font-size: 34px;
+  font-weight: 760;
+  letter-spacing: -.1em;
+  line-height: 1;
+}
+
+.main-area:has(> .content > .identity-auth-page.identity-auth-owner-entry) > .onboarding-header .onboarding-brand-dot {
+  display: none;
+}
+
+.main-area:has(> .content > .identity-auth-page.identity-auth-owner-entry) > .onboarding-header .brand-seal {
+  position: static;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  width: 17px;
+  height: 16px;
+  margin-right: 5px;
+  background: transparent;
+  border-radius: 0;
+  transform: rotate(-10deg);
+}
+
+.main-area:has(> .content > .identity-auth-page.identity-auth-owner-entry) > .onboarding-header .brand-seal i {
+  position: static;
+  flex: none;
+  display: block;
+  width: 3px;
+  height: 7px;
+  border-radius: 3px;
+  background: #503458;
+  transform: none;
+}
+
+.main-area:has(> .content > .identity-auth-page.identity-auth-owner-entry) > .onboarding-header .brand-seal i:nth-child(2) {
+  height: 12px;
+  background: #916681;
+}
+
+.main-area:has(> .content > .identity-auth-page.identity-auth-owner-entry) > .onboarding-header .brand-seal i:nth-child(3) {
+  height: 16px;
+  background: #bd7562;
+}
+
+.main-area:has(> .content > .identity-auth-page.identity-auth-owner-entry) > .onboarding-header .brand-seal i:nth-child(4) {
+  height: 9px;
+  background: #bd7562;
+}
+
+.main-area:has(> .content > .identity-auth-page.identity-auth-owner-entry) > .onboarding-header .onboarding-header-pulse {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  .main-area:has(> .content > .identity-auth-page.identity-auth-owner-entry) > .onboarding-header {
+    padding: 15px 16px;
+  }
+
+  .main-area:has(> .content > .identity-auth-page.identity-auth-owner-entry) > .onboarding-header .onboarding-brand {
+    font-size: 28px;
+  }
+}
+
+@media (max-width: 350px) {
+  .main-area:has(> .content > .identity-auth-page.identity-auth-owner-entry) > .onboarding-header {
+    padding: 12px;
+  }
+}
+
