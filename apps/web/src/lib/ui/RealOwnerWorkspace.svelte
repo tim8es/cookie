@@ -39,9 +39,6 @@
   {#await ownerRouteLoaders.home()}
     <PageHeader title="Обзор" organization={session.organizationName} />
     <p class="card" role="status">Загружаем раздел…</p>
-    {#await import("./PublicBookingLink.svelte") then publication}
-      <svelte:component this={publication.default} {session} />
-    {/await}
   {:then module}
     <svelte:component this={module.default}
       {session}
