@@ -2485,10 +2485,44 @@ async function main() {
       ownerEditRoot+"?.querySelector('.compact-date')?.getAttribute('aria-expanded')==='false' && "+ownerEditRoot+"?.querySelector('.compact-date')?.getClientRects().length>0");
     const ownerMoveStart=date+"T07:00:00.000Z";
     await captureRealVisual(cdp,"B-05-reschedule-slots");
+    const summary = ownerEditRoot + "?.querySelector('.owner-reschedule-presentation .summary')";
+    const disclosure = summary + "?.querySelector('details')";
+    const toggle = disclosure + "?.querySelector('summary')";
+    const times = summary + "?.querySelectorAll('dl dd')";
+    const timesVisible = `Array.from(${times}??[]).slice(0,2).filter(e=>e.checkVisibility({contentVisibilityAuto:true,visibilityProperty:true})).length===2`;
+    const pressKey = async (key, code, windowsVirtualKeyCode) => {
+      await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key,code,windowsVirtualKeyCode});
+      await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key,code,windowsVirtualKeyCode});
+    };
+    await requireDom(cdp,"mobile details initially collapsed",`${disclosure}?.open===false`);
+    await evaluate(cdp,ownerEditRoot+"?.querySelector('.owner-reschedule-screen h3').focus()");
+    await pressKey("Tab","Tab",9);
+    await requireDom(cdp,"Tab reaches native disclosure",`document.activeElement===${toggle}`);
+    await pressKey(" ","Space",32);
+    await requireDom(cdp,"Space reveals both times",`${disclosure}?.open===true && (${timesVisible})`);
+    const previousTime=await evaluate(cdp,`${times}[0].textContent.trim()`);
+    assert.ok(previousTime);
+    assert.equal(await evaluate(cdp,`${times}[1].textContent.trim()`),"Не выбрано");
+    await pressKey(" ","Space",32);
+    await requireDom(cdp,"Space collapses details",`${disclosure}?.open===false`);
     await ownerGrid.selectSlot(ownerMoveStart);
+    const chosen=ownerEditRoot+"?.querySelector("+JSON.stringify(`button[data-slot-start="${ownerMoveStart}"]`)+")";
+    const chosenLabel=await evaluate(cdp,`${chosen}.getAttribute('aria-label')`);
+    await evaluate(cdp,`${chosen}.focus()`);
+    for(const [w,h] of [[375,812],[1366,900],[375,812]]) {
+      await viewport(cdp,w,h);
+      await requireDom(cdp,`selected details visible ${w}`,`${timesVisible}`);
+      assert.equal(await evaluate(cdp,`${times}[0].textContent.trim()`),previousTime);
+      assert.equal(await evaluate(cdp,`${times}[1].textContent.trim()`),chosenLabel);
+      assert.equal(await evaluate(cdp,`${chosen}.getAttribute('aria-pressed')`),"true");
+      assert.equal(await evaluate(cdp,`document.activeElement===${chosen}`),true);
+      await checkWidth(cdp,`B-05 disclosure ${w}`);
+    }
     await evaluate(cdp,"(()=>{const root="+ownerEditRoot+";[...root.querySelectorAll('button')].find(b=>b.textContent.trim()==='Проверить новое время').click();})()");
     await requireDom(cdp,"owner Calendar move requires explicit confirmation",
       ownerEditRoot+"?.innerText.includes('исходная стоимость сохранятся')&&[..."+ownerEditRoot+".querySelectorAll('button')].some(b=>b.textContent.trim()==='Подтвердить перенос'&&!b.disabled)");
+    await requireDom(cdp,"review keeps both times visible",timesVisible);
+    assert.equal(await evaluate(cdp,`${times}[1].textContent.trim()`),chosenLabel);
     await ownerGrid.assertNoPost();
     const ownerMoveUrl="/v1/organizations/"+owner.tenantId+"/owner-calendar/"+bookingId+"/reschedule";
     let ownerMoveRequests=0;

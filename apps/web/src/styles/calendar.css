@@ -397,6 +397,35 @@
 .owner-visit-actions button[data-slot=button] { width: 100%; }
 .owner-visit-card .field, .owner-visit-card select, .owner-visit-card input { min-width: 0; max-width: 100%; }
 
+/* B-05: reschedule only; keep the native dialog body as the scroll region. */
+html:has(dialog.owner-visit-shell.reschedule[open]) { overflow: hidden; }
+dialog.owner-visit-shell.reschedule[open] .owner-visit-shell-body {
+  flex: 1 1 auto; overscroll-behavior: contain;
+}
+dialog.owner-visit-shell.reschedule[open] .owner-visit-actions { padding-block: 0; }
+dialog.owner-visit-shell.reschedule[open] .owner-visit-destructive:empty { display: none; }
+dialog.owner-visit-shell.reschedule[open] .owner-reschedule-presentation button[data-slot=button] {
+  margin-block: 0;
+}
+@container owner-reschedule (max-width: 559px) {
+  dialog.owner-visit-shell.reschedule[open] .summary { grid-row: 1; gap: 6px; }
+  dialog.owner-visit-shell.reschedule[open] .summary dl {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 4px 10px; align-items: baseline;
+  }
+  dialog.owner-visit-shell.reschedule[open] .summary dd { margin: 0; text-align: end; }
+  dialog.owner-visit-shell.reschedule[open] .summary .price { color: var(--cookie-brand); }
+}
+@container owner-reschedule (min-width: 920px) {
+  dialog.owner-visit-shell.reschedule[open] .summary {
+    background: var(--cookie-ticket); border-color: var(--cookie-ticket);
+    color: var(--cookie-surface); padding: 20px;
+  }
+  dialog.owner-visit-shell.reschedule[open] .summary :is(dt, .context) {
+    color: color-mix(in srgb, var(--cookie-surface) 85%, var(--cookie-ticket));
+  }
+  dialog.owner-visit-shell.reschedule[open] .summary .price { color: var(--cookie-lime); font-size: 26px; }
+}
+
 /* RC9.4 real day timeline: elapsed server minutes, not availability. */
 .owner-calendar .owner-timeline-toggle { min-height: 44px; margin-block: 8px; }
 .owner-day-timeline { min-width: 0; max-width: 100%; margin-block: 8px 16px; }

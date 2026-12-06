@@ -17,6 +17,7 @@
   export let onReload: () => void;
 
   let calendarExpanded = false;
+  let presentationWidth = 0;
   let dateToggle: HTMLButtonElement | undefined;
   function selectDate(date: string) {
     chooseDate(state, date, (next) => {
@@ -40,15 +41,34 @@
   $: slots = currentSlots(state);
   $: groups = slotGroups(slots ?? [], state.timeZone);
   $: selected = selectedInterval(state);
+  $: collapseSummary = presentationWidth > 0 && presentationWidth < 560 && !state.slotId && state.pendingStartAt === null;
   $: clock = new Intl.DateTimeFormat("ru-RU", { timeZone: detail.timeZone, hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset" });
   $: fullClock = new Intl.DateTimeFormat("ru-RU", { timeZone: detail.timeZone, day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset" });
 </script>
 
 <!-- This is the body of a full-size presentation, not a dialog or a new route.
      The existing shell owns heading focus, close/back and operation lifecycle. -->
-<div class="owner-reschedule-presentation">
+<div class="owner-reschedule-presentation" bind:clientWidth={presentationWidth}>
   <p class="context">Меняется только дата и время. Мастер, филиал, услуга и исходная стоимость сохранятся.</p>
   <div class="presentation-layout">
+    <section class="summary" aria-label="Сводка переноса">
+      <h4>{detail.serviceName}</h4>
+      <p>{detail.staffName} · {detail.durationMinutes} мин</p>
+      <p class="summary-price">
+        <span>Стоимость записи</span>
+        <strong class="price">{price.format(Number(detail.priceKopecks) / 100)}</strong>
+      </p>
+      <details open={!collapseSummary} class:compact={collapseSummary}>
+        <summary>Детали записи</summary>
+        <dl>
+          <dt>Прежнее время</dt><dd>{fullClock.format(new Date(detail.startAt))} — {fullClock.format(new Date(detail.endAt))}</dd>
+          <dt>Новое время</dt>
+          <dd>{#if selected}{intervalLabel(selected, detail.timeZone)}{:else if state.pendingStartAt}{fullClock.format(new Date(state.pendingStartAt))}{:else}Не выбрано{/if}</dd>
+        </dl>
+        <p class="context">Стоимость исходной записи сохраняется.</p>
+      </details>
+    </section>
+
     <section class="date-panel" aria-label="Выбор даты филиала">
       <button type="button" class="compact-date" aria-expanded={calendarExpanded} bind:this={dateToggle}
         aria-disabled={locked && !calendarExpanded}
@@ -107,17 +127,6 @@
       <p class="context">Слоты предварительные: сервер заново проверяет свободное время при подтверждении.</p>
     </section>
 
-    <section class="summary" aria-label="Сводка переноса">
-      <h4>{detail.serviceName}</h4>
-      <p>{detail.staffName} · {detail.durationMinutes} мин</p>
-      <dl>
-        <dt>Прежнее время</dt><dd>{fullClock.format(new Date(detail.startAt))} — {fullClock.format(new Date(detail.endAt))}</dd>
-        <dt>Новое время</dt>
-        <dd>{#if selected}{intervalLabel(selected, detail.timeZone)}{:else if state.pendingStartAt}{fullClock.format(new Date(state.pendingStartAt))}{:else}Не выбрано{/if}</dd>
-        <dt>Стоимость записи</dt><dd class="price">{price.format(Number(detail.priceKopecks) / 100)}</dd>
-      </dl>
-      <p class="context">Стоимость исходной записи сохраняется.</p>
-    </section>
   </div>
   <!-- Keep the parent's existing moveMessage, prepareMove, confirmMove and back controls here. -->
   <slot />
@@ -151,12 +160,26 @@
   dt { font-size: 12px; color: var(--muted-foreground); }
   dd { margin-bottom: 5px; }
   .price { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .summary-price { display: grid; gap: 2px; }
+  .summary-price > span { font-size: 12px; }
+  .summary details > summary { cursor: pointer; min-height: 44px; align-content: center; font-size: 13px; }
+  .summary details:not(.compact) > summary { display: none; }
+  .summary details > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .summary details > dl { margin-top: 6px; }
+  .summary details > .context { margin-top: 6px; }
+  @container owner-reschedule (max-width: 559px) {
+    .summary { grid-template-columns: minmax(0, 1fr) minmax(0, .7fr); }
+    .summary > h4 { grid-column: 1; grid-row: 1; }
+    .summary > p:nth-child(2) { grid-column: 1; grid-row: 2; }
+    .summary-price { grid-column: 2; grid-row: 1 / span 2; text-align: end; align-self: center; }
+    .summary > :is(details, dl, .context) { grid-column: 1 / -1; }
+  }
   @container owner-reschedule (min-width: 560px) {
     .presentation-layout { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
-    .summary { grid-column: 1 / -1; }
+    .summary { grid-column: 1 / -1; grid-row: 2; }
   }
   @container owner-reschedule (min-width: 920px) {
     .presentation-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .9fr); }
-    .summary { grid-column: auto; }
+    .summary { grid-column: 3; grid-row: 1; }
   }
 </style>
