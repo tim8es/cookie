@@ -224,13 +224,13 @@ async function main() {
     assert.equal(workspace.rowCount, 1);
     const { tenant_id: tenantId, ...projection } = workspace.rows[0];
     assert.deepEqual(projection, { organization, location, time_zone: "Europe/Moscow", membership_active: true, base_type: "owner", role_active: true, assignment_active: true });
-    await http(marker, "/v1/organizations/" + tenantId + "/session-context", 200);
+    await http(marker, "/v1/organizations/" + tenantId + "/workspace-overview", 200);
     assert.equal((await pool.query("SELECT 1 FROM cookie_tenancy.organizations")).rowCount, 1);
     assert.equal((await pool.query("SELECT 1 FROM cookie_tenancy.locations WHERE tenant_id=$1::uuid", [tenantId])).rowCount, 1);
     assert.equal(await evaluate(cdp, "localStorage.length + sessionStorage.length"), 0);
     assert.deepEqual(external, []);
     assert.deepEqual(errors, []);
-    console.log("PASS #309 API email login 200, workspace 201, context 200; DOM owner overview; SQL same Identity owns exactly one Organization and first Location with active owner role.");
+    console.log("PASS #309 API email login 200, workspace 201, overview 200; DOM owner overview; SQL same Identity owns exactly one Organization and first Location with active owner role.");
   } finally {
     phase = phase + " / cleanup";
     try {
