@@ -465,3 +465,29 @@ dialog.owner-visit-shell.reschedule[open] .owner-reschedule-presentation button[
 }
 .owner-timeline-button .owner-timeline-status { color: var(--muted-foreground); }
 .owner-timeline-event:focus-within { z-index: 1; }
+
+/* RC9.4 B-04: desktop day density; preserve all controls and server facts. */
+@media (min-width: 1100px) {
+  .owner-calendar.owner-calendar-is-day { padding: 16px; }
+  .owner-calendar-is-day .calendar-toolbar { padding-block-end: 6px; }
+  .owner-calendar-is-day .calendar-toolbar > .field {
+    margin-block: 0;
+    gap: 4px;
+  }
+  .owner-calendar-is-day .calendar-date-strip { padding-block: 4px; }
+  .owner-calendar-is-day > .owner-form-note:not([role]),
+  .owner-calendar-is-day .owner-day-timeline > .owner-form-note {
+    margin-block: 4px 6px;
+    padding-block: 5px;
+  }
+  .owner-calendar-is-day .day-with-rail > .calendar-content-main {
+    gap: 8px;
+  }
+  .owner-calendar-is-day .owner-timeline-toggle { margin-block: 0; }
+  .owner-calendar-is-day .owner-day-timeline {
+    margin-block: 0 12px;
+    --owner-time-axis: minmax(128px, max-content);
+  }
+  .owner-calendar-is-day .owner-timeline-heading { padding-block: 6px; }
+  .owner-calendar-is-day .owner-timeline-grid > .owner-timeline-heading:first-child { white-space: nowrap; }
+}

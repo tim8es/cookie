@@ -19,7 +19,7 @@
   };
   $: timeline = buildDayTimeline(data, publishedShifts, shiftStaffNames);
   $: template = timeline
-    ? "108px " + timeline.columns.map((c) => "minmax(" + c.lanes * 156 + "px, 1fr)").join(" ")
+    ? "var(--owner-time-axis, 108px) " + timeline.columns.map((c) => "minmax(" + c.lanes * 156 + "px, 1fr)").join(" ")
     : "";
 </script>
 
