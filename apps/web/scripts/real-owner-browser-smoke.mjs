@@ -209,6 +209,24 @@ async function captureRealVisual(cdp, key) {
       assert.equal(metadata.dpr,1);
       await checkWidth(cdp,"real visual "+key+" "+width);
       if (key === "B-03-empty-day") {
+        // innerWidth includes the classic scrollbar; compare to usable width.
+        const layout = await evaluate(cdp, `(() => {
+          const root = document.documentElement;
+          const note = document.querySelector(".overview-context p.owner-form-note");
+          const range = document.createRange();
+          if (note) range.selectNodeContents(note);
+          const lines = [...range.getClientRects()];
+          return {
+            usable: root.clientWidth, document: root.scrollWidth,
+            body: document.body.scrollWidth,
+            noteFits: !!note && note.scrollWidth <= note.clientWidth + 1 &&
+              note.getBoundingClientRect().right <= root.clientWidth + 1 &&
+              lines.length > 0 && lines.every(r => r.left >= -1 && r.right <= root.clientWidth + 1),
+          };
+        })()`);
+        assert.ok(layout.document <= layout.usable + 1 &&
+          layout.body <= layout.usable + 1 && layout.noteFits,
+          "B-03 viewport/date context overflow at " + width + ": " + JSON.stringify(layout));
         const geometry = await evaluate(cdp, `(() => {
           const box = selector => {
             const node = document.querySelector(selector);
@@ -227,8 +245,8 @@ async function captureRealVisual(cdp, key) {
           "Overview composition missing at "+width);
         assert.ok(metrics.bottom <= Math.min(feed.top,support.top)+1, "Overview metrics must precede the board");
         assert.ok(Math.abs(focus.top-support.top)<=1, "Setup focus must lead support panels");
-        if (width > 1000) {
-          assert.ok(Math.abs(feed.top-support.top)<=1 && feed.right<=support.left+1,
+        if (width > 760) {
+          assert.ok(Math.abs(feed.top-support.top)<=1 && feed.right<=support.left+1 && support.width>=279,
             "Overview desktop feed and support must be side by side");
         } else {
           assert.ok(feed.bottom<=support.top+1, "Overview narrow viewport must put the feed first");

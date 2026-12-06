@@ -173,7 +173,7 @@
   }
   .overview-board {
     display: grid;
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, .85fr);
+    grid-template-columns: minmax(0, 1.3fr) minmax(280px, .85fr);
     gap: 22px;
     align-items: start;
     min-width: 0;
@@ -193,7 +193,7 @@
   .overview-calendar-action :global(button) {
     width: 100%;
   }
-  @media (max-width: 1000px) {
+  @media (max-width: 760px) {
     .overview-board {
       grid-template-columns: minmax(0, 1fr);
       gap: 16px;

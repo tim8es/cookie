@@ -244,6 +244,8 @@ h1,h2,h3 { color: var(--cookie-ink); letter-spacing: -.035em; }
   }
 }
 @media (max-width: 680px) {
+  /* B-03: classic scrollbars reduce the layout viewport below 320px. */
+  body:has(.verified-owner-shell .owner-day-overview) { min-width: 0; }
   /* RC9.4 uses the page identity, not a separate mobile logo strip. */
   .app-shell.verified-owner-shell .sidebar.real-owner-nav {
     padding: 0;
