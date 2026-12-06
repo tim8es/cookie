@@ -117,6 +117,48 @@ jobs:
         env:
           RC94_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash scripts/ci/f1-gates.sh real_owner
+
+      - name: Real email owner signup E2E (#309)
+        id: email_owner_browser
+        shell: bash
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+
+          test -f dist/apps/api/src/main.js
+          test -f apps/web/dist/index.html
+
+          node --check apps/web/scripts/email-owner-browser-smoke.mjs
+
+          container=$(docker run --rm -d \
+            --pull=never \
+            -e POSTGRES_USER=cookie_ci \
+            -e POSTGRES_PASSWORD=cookie_ci \
+            -e POSTGRES_DB=cookie_ci \
+            -p 127.0.0.1::5432 \
+            postgres:16-alpine)
+
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+
+          timeout 60 bash -c '
+            until docker exec "$1" pg_isready \
+              -h 127.0.0.1 \
+              -U cookie_ci \
+              -d cookie_ci >/dev/null 2>&1; do
+              sleep 1
+            done
+          ' _ "$container"
+
+          binding=$(docker port "$container" 5432/tcp)
+          port=${binding##*:}
+
+          [[ "$binding" == 127.0.0.1:* ]]
+          [[ "$port" =~ ^[0-9]+$ ]]
+
+          CI=true \
+          TEST_DATABASE_URL="postgresql://cookie_ci:cookie_ci@127.0.0.1:${port}/cookie_ci" \
+          node apps/web/scripts/email-owner-browser-smoke.mjs
+
       - name: Attach actual RC9.4 runtime visual evidence
         if: ${{ always() && steps.real_owner_browser.outcome != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
