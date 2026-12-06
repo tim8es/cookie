@@ -1631,6 +1631,47 @@ async function main() {
     await fill(cdp,".owner-calendar input[type=date]",date,"change");
     await requireDom(cdp,"calendar reads persisted Booking","document.querySelector('[aria-label=\"Записи за выбранный период\"]')?.innerText.includes('Synthetic E2E Edited Service') && document.querySelector('.status-pill')?.innerText.includes('Подтверждена')");
     await requireDom(cdp,"day uses real staff resource group","document.querySelector('.owner-calendar-group h3')?.innerText==='Synthetic E2E Staff' && document.querySelectorAll('.owner-calendar-group').length===1");
+    // B-04: mount-time day disclosure, independent of manual disclosure.
+    {
+      const previous=await evaluate(cdp,"({width:innerWidth,height:innerHeight})");
+      const enterDay=async width=>{
+        await viewport(cdp,width,900);
+        await button(cdp,"Филиалы");
+        await requireDom(cdp,"B-04 calendar unmounted","location.pathname==='/locations' && !document.querySelector('.owner-calendar')");
+        await button(cdp,"Календарь");
+        await requireDom(cdp,"B-04 fresh day","location.pathname==='/calendar' && !!document.querySelector('.calendar-toolbar input[type=date]')");
+        await fill(cdp,".calendar-toolbar select",locationId,"change");
+        await fill(cdp,".calendar-toolbar input[type=date]",date,"change");
+        await requireDom(cdp,"B-04 fixture ready",
+          `document.querySelector('.calendar-toolbar select')?.value===${JSON.stringify(locationId)} &&
+           document.querySelector('.calendar-toolbar input[type=date]')?.value===${JSON.stringify(date)} &&
+           document.querySelector('[data-component=Segment] button[aria-pressed=true]')?.textContent.trim()==='День' &&
+           !!document.querySelector('.owner-calendar-group [data-booking-id="${bookingId}"]') &&
+           !!document.querySelector('.owner-timeline-toggle')`);
+      };
+      const assertTimeline=async (width,expanded)=>{
+        const m=await evaluate(cdp,`(()=>{
+          const b=document.querySelector('.owner-timeline-toggle');
+          const grid=document.querySelector('.owner-day-timeline .owner-timeline-grid');
+          return {width:innerWidth,expanded:b?.getAttribute('aria-expanded'),
+            label:b?.textContent.trim(),visible:!!grid?.getClientRects().length,
+            events:document.querySelectorAll('.owner-day-timeline .owner-timeline-button').length};
+        })()`);
+        assert.deepEqual(m,{width,expanded:String(expanded),
+          label:expanded?"Скрыть сетку":"Показать сетку",visible:expanded,events:expanded?1:0});
+        await checkWidth(cdp,"B-04 day "+width);
+      };
+      try {
+        await enterDay(700); await assertTimeline(700,false);
+        await enterDay(701); await assertTimeline(701,true);
+        await button(cdp,"Скрыть сетку");
+        await requireDom(cdp,"B-04 manual collapse","!document.querySelector('.owner-day-timeline')");
+        await assertTimeline(701,false);
+        await enterDay(701); await assertTimeline(701,true);
+      } finally {
+        await viewport(cdp,previous.width,previous.height);
+      }
+    }
     await evaluate(cdp,"(()=>{const b=document.querySelector('.owner-timeline-toggle');if(b?.getAttribute('aria-expanded')==='false')b.click();})()");
     await requireDom(cdp,"real day timeline contains persisted booking","document.querySelectorAll('.owner-day-timeline .owner-timeline-button').length===1 && document.querySelector('.owner-timeline-button')?.getAttribute('aria-label')?.includes('Synthetic E2E Edited Service')");
     // Count requests (including aborted ones), not just successful responses.
@@ -1735,6 +1776,59 @@ async function main() {
       });
     }
     await requireDom(cdp,"seven local day groups without duplicate booking","document.querySelectorAll('.owner-week-day').length===7 && document.querySelectorAll('.owner-week-day [data-booking-id]').length===1");
+    // B-04: only the inner week region may overflow horizontally.
+    {
+      const previous=await evaluate(cdp,"({width:innerWidth,height:innerHeight,x:scrollX,y:scrollY})");
+      const measure=()=>evaluate(cdp,`(()=>{
+        const calendar=document.querySelector('.owner-calendar');
+        const grid=calendar.querySelector('.owner-calendar-week');
+        const scroll=calendar.querySelector('.owner-week-scroll[data-axis="x"]');
+        const rects=[...grid.querySelectorAll(':scope > .owner-week-day')].map(n=>n.getBoundingClientRect());
+        const root=document.documentElement, original=scroll.scrollLeft;
+        scroll.scrollLeft=scroll.scrollWidth;
+        const travel=scroll.scrollLeft;
+        scroll.scrollLeft=original;
+        return {width:innerWidth,columns:getComputedStyle(grid).gridTemplateColumns.split(/\\s+/).length,
+          days:rects.length,x:new Set(rects.map(r=>Math.round(r.left))).size,
+          y:new Set(rects.map(r=>Math.round(r.top))).size,
+          usable:root.clientWidth,doc:root.scrollWidth,body:document.body.scrollWidth,
+          outer:calendar.scrollWidth-calendar.clientWidth,inner:scroll.scrollWidth-scroll.clientWidth,
+          travel,overflowX:getComputedStyle(scroll).overflowX,
+          branch:calendar.querySelector('.calendar-toolbar select').value,
+          date:calendar.querySelector('.calendar-toolbar input[type=date]').value,
+          activeDay:calendar.querySelector('[data-component=DateStrip] button[aria-pressed=true]')?.getAttribute('aria-label'),
+          period:calendar.querySelector('[data-component=Segment] button[aria-pressed=true]')?.textContent.trim(),
+          bookings:[...grid.querySelectorAll('[data-booking-id]')].map(n=>n.dataset.bookingId)};
+      })()`);
+      const baseline=await measure();
+      assert.equal(baseline.branch,locationId);
+      assert.equal(baseline.date,date);
+      assert.equal(baseline.period,"Неделя");
+      assert.ok(baseline.activeDay);
+      assert.deepEqual(baseline.bookings,[bookingId]);
+      try {
+        for(const width of [700,701,768,1366]){
+          await viewport(cdp,width,900);
+          await evaluate(cdp,"new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))");
+          const m=await measure(), columns=width>700?7:1, diagnostic=JSON.stringify(m);
+          assert.equal(m.width,width);
+          assert.equal(m.days,7,diagnostic);
+          assert.equal(m.columns,columns,diagnostic);
+          assert.equal(m.x,columns,diagnostic);
+          assert.equal(m.y,width>700?1:7,diagnostic);
+          assert.ok(m.doc<=m.usable+1&&m.body<=m.usable+1&&m.outer<=1,diagnostic);
+          assert.equal(m.overflowX,"auto",diagnostic);
+          if(width===700) assert.ok(m.inner<=1,diagnostic);
+          if(width===701||width===768) assert.ok(m.inner>1,diagnostic);
+          if(m.inner>1) assert.ok(m.travel>0,diagnostic);
+          for(const key of ["branch","date","activeDay","period","bookings"])
+            assert.deepEqual(m[key],baseline[key],key+" changed at "+width);
+        }
+      } finally {
+        await viewport(cdp,previous.width,previous.height);
+        await evaluate(cdp,`window.scrollTo(${previous.x},${previous.y})`);
+      }
+    }
     assert.ok(responses.some(r=>r.status===200&&r.path.endsWith("/owner-calendar")));
     const monthReadsBefore=responses.filter(r=>r.path.endsWith("/owner-calendar-month")).length;
     const dayReadsBefore=responses.filter(r=>r.path.endsWith("/owner-calendar")).length;
