@@ -9,6 +9,7 @@ import {
   SERVICE_NAME,
   type HealthResponse,
 } from "../../../packages/contracts/src/index.js";
+import { registerOwnerBookingPolicyRoutes } from "./booking-policy-http.js";
 import {
   registerSyntheticBookingMutations,
   type SyntheticBookingMutationDependencies,
@@ -26,7 +27,10 @@ import {
   registerStagingCustomerCancellation,
   type StagingCancellationDependencies,
 } from "./staging-customer-cancellation-http.js";
-import { registerStagingCustomerBooking } from "./staging-customer-booking-http.js";
+import {
+  registerStagingCustomerBooking,
+  type StagingBookingDependencies,
+} from "./staging-customer-booking-http.js";
 import {
   registerPublicBookingRoutes,
   type PublicBookingDependencies,
@@ -115,6 +119,10 @@ export function createApp(
       RealAppearanceRouteDependencies,
       "pool" | "verifier" | "stagingPublicationEnabled"
     >;
+    /** Explicit engineering opt-in; ordinary runtime does not supply it. */
+    readonly ownerBookingPolicyRoutes?: Parameters<
+      typeof registerOwnerBookingPolicyRoutes
+    >[1];
     readonly sessionRoutes?: ProtectedSessionDependencies;
     readonly liveWorkspaceReads?: LiveWorkspaceReadDependencies;
     readonly catalogRoutes?: RealCatalogRouteDependencies;
@@ -122,7 +130,7 @@ export function createApp(
     readonly locationRoutes?: RealLocationRouteDependencies;
     readonly shiftPlanRoutes?: OwnerShiftPlanRouteDependencies;
     readonly stagingPublicationRoutes?: StagingPublicationDependencies;
-    readonly stagingCustomerBookingRoutes?: StagingPublicationDependencies;
+    readonly stagingCustomerBookingRoutes?: StagingBookingDependencies;
     readonly publicBookingRoutes?: PublicBookingDependencies;
     readonly stagingCustomerCancellationRoutes?: StagingCancellationDependencies;
     readonly stagingCustomerRescheduleRoutes?: StagingRescheduleDependencies;
@@ -255,6 +263,9 @@ export function createApp(
       draftOnly:
         options.appearanceDraftRoutes.stagingPublicationEnabled !== true,
     });
+
+  if (options.ownerBookingPolicyRoutes)
+    registerOwnerBookingPolicyRoutes(app, options.ownerBookingPolicyRoutes);
 
   if (options.catalogRoutes)
     registerRealCatalogRoutes(app, options.catalogRoutes);

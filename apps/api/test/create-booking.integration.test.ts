@@ -8,6 +8,7 @@ import { Pool } from "pg";
 import { cancelBookingInternal } from "../../../packages/domain-booking/src/cancel.js";
 import {
   createBookingInternal,
+  createBookingInternalWithPolicySnapshot,
   type InternalCreateBooking,
 } from "../../../packages/domain-booking/src/create.js";
 import { rescheduleBookingInternal } from "../../../packages/domain-booking/src/reschedule.js";
@@ -569,6 +570,81 @@ test(
         outbox_events: "1",
         audit_rows: "1",
       });
+
+      const readPolicySnapshot = (bookingId: string) =>
+        pool.query(
+          `SELECT cancel_cutoff_minutes, reschedule_cutoff_minutes
+             FROM cookie_booking.booking_policy_snapshots
+             WHERE tenant_id=$1 AND booking_id=$2`,
+          [tenant, bookingId],
+        );
+      assert.equal((await readPolicySnapshot(first.bookingId)).rowCount, 0);
+      const withPolicy = {
+        ...command,
+        startAt: "2027-04-12T09:00:00Z",
+        idempotencyKey: "synthetic-policy-opt-in",
+      };
+      let resolves = 0;
+      const policyReceipt = await createBookingInternalWithPolicySnapshot(
+        pool,
+        withPolicy,
+        allowSyntheticEntitlement,
+        async (_client, scope) => {
+          resolves += 1;
+          assert.deepEqual(scope, { tenantId: tenant, serviceId: service });
+          return { cancelCutoffMinutes: 0, rescheduleCutoffMinutes: null };
+        },
+      );
+      const policyReplay = await createBookingInternalWithPolicySnapshot(
+        pool,
+        withPolicy,
+        allowSyntheticEntitlement,
+        async () => {
+          resolves += 1;
+          return { cancelCutoffMinutes: 120, rescheduleCutoffMinutes: 60 };
+        },
+      );
+      assert.deepEqual(policyReplay, policyReceipt);
+      assert.equal(resolves, 1, "replay must use the original persisted terms");
+      assert.deepEqual(
+        (await readPolicySnapshot(policyReceipt.bookingId)).rows,
+        [{ cancel_cutoff_minutes: 0, reschedule_cutoff_minutes: null }],
+      );
+      await assert.rejects(
+        pool.query(
+          `UPDATE cookie_booking.booking_policy_snapshots
+           SET cancel_cutoff_minutes=10 WHERE tenant_id=$1 AND booking_id=$2`,
+          [tenant, policyReceipt.bookingId],
+        ),
+        { code: "23514" },
+      );
+
+      const createCounts = () =>
+        pool.query(
+          `SELECT
+             (SELECT count(*)::text FROM cookie_booking.bookings WHERE tenant_id=$1) AS bookings,
+             (SELECT count(*)::text FROM cookie_booking.command_receipts WHERE tenant_id=$1 AND operation='booking.create') AS receipts,
+             (SELECT count(*)::text FROM cookie_jobs.outbox_events WHERE tenant_id=$1 AND topic='booking.confirmed') AS events`,
+          [tenant],
+        );
+      const countsBeforeFailure = await createCounts();
+      await assert.rejects(
+        createBookingInternalWithPolicySnapshot(
+          pool,
+          {
+            ...command,
+            startAt: "2027-04-12T10:30:00Z",
+            idempotencyKey: "synthetic-invalid-policy",
+          },
+          allowSyntheticEntitlement,
+          async () => ({
+            cancelCutoffMinutes: -1,
+            rescheduleCutoffMinutes: 60,
+          }),
+        ),
+        /Invalid booking policy snapshot/,
+      );
+      assert.deepEqual((await createCounts()).rows, countsBeforeFailure.rows);
     } finally {
       // Synthetic-only cleanup after committed concurrency fixtures.
       const scopedTables = [
@@ -576,6 +652,7 @@ test(
         "cookie_booking.booking_state_audit",
         "cookie_booking.time_change_audit",
         "cookie_jobs.outbox_events",
+        "cookie_booking.booking_policy_snapshots",
         "cookie_booking.bookings",
         "cookie_identity.authorization_audit",
         "cookie_scheduling.blocked_windows",

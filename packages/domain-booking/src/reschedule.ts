@@ -20,6 +20,10 @@ import {
   AuthorizationDeniedError,
 } from "../../platform-identity/src/index.js";
 import { readStagingCustomerContext } from "../../domain-customers/src/index.js";
+import {
+  evaluateBookingPolicyDeadline,
+  readBookingPolicySnapshot,
+} from "./policy-snapshot.js";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -261,7 +265,7 @@ export async function listStagingCustomerRescheduleSlots(
   actor: TrustedActor,
   bookingId: string,
   localDate: string,
-  cutoffMinutes: number,
+  cutoffMinutes: number | "snapshot",
 ): Promise<{
   localDate: string;
   timeZone: string;
@@ -273,9 +277,10 @@ export async function listStagingCustomerRescheduleSlots(
     !Number.isFinite(Date.parse(localDate + "T00:00:00Z")) ||
     new Date(localDate + "T00:00:00Z").toISOString().slice(0, 10) !==
       localDate ||
-    !Number.isSafeInteger(cutoffMinutes) ||
-    cutoffMinutes < 0 ||
-    cutoffMinutes > 525600
+    (cutoffMinutes !== "snapshot" &&
+      (!Number.isSafeInteger(cutoffMinutes) ||
+        cutoffMinutes < 0 ||
+        cutoffMinutes > 525600))
   )
     fail("INVALID_RESCHEDULE_COMMAND");
   if (!actor?.opaqueSessionAuthority) throw new AuthorizationDeniedError();
@@ -417,19 +422,38 @@ async function availableRescheduleSlots(
   tenantId: string,
   booking: BookingRow,
   localDate: string,
-  cutoffMinutes: number,
+  cutoffMinutes: number | "snapshot",
 ): Promise<{
   localDate: string;
   timeZone: string;
   slots: { startAt: string; endAt: string }[];
 }> {
   if (booking.status !== "Confirmed") fail("BOOKING_NOT_CONFIRMED");
+  const policy =
+    cutoffMinutes === "snapshot"
+      ? await readBookingPolicySnapshot(client, tenantId, booking.id)
+      : undefined;
   const now = await client.query<{ now: Date }>(
     "SELECT clock_timestamp() AS now",
   );
+  if (cutoffMinutes === "snapshot") {
+    const serverNow = now.rows[0]?.now;
+    if (
+      !serverNow ||
+      evaluateBookingPolicyDeadline(
+        policy,
+        "reschedule",
+        serverNow,
+        booking.start_at,
+      ).kind !== "within-deadline"
+    )
+      fail("RESCHEDULE_POLICY_DENIED");
+  }
+  // Snapshot cutoff applies to the original Booking only. A target must be
+  // strictly in the future, matching the snapshot POST's final SQL guard.
   const deadline =
     (now.rows[0]?.now.getTime() ?? Number.POSITIVE_INFINITY) +
-    cutoffMinutes * 60_000;
+    (cutoffMinutes === "snapshot" ? 0 : cutoffMinutes) * 60_000;
   if (booking.start_at.getTime() <= deadline) fail("RESCHEDULE_POLICY_DENIED");
   const available = await readRescheduleAvailability(client, tenantId, booking);
   const previousStartAt = booking.start_at.toISOString();
@@ -525,11 +549,21 @@ export async function rescheduleStagingCustomerBooking(
   );
 }
 
+/** Explicit internal opt-in; no HTTP adapter selects this mode yet. */
+export async function rescheduleStagingCustomerBookingWithPolicySnapshot(
+  pool: Pool,
+  input: InternalRescheduleBooking,
+): Promise<RescheduledBookingReceipt> {
+  if (!input?.actor?.opaqueSessionAuthority)
+    throw new AuthorizationDeniedError();
+  return rescheduleBooking(pool, input, undefined, "snapshot");
+}
+
 async function rescheduleBooking(
   pool: Pool,
   input: InternalRescheduleBooking,
-  assertMayReschedule: AssertBookingMayReschedule,
-  cutoffMinutes?: number,
+  assertMayReschedule: AssertBookingMayReschedule | undefined,
+  cutoffMinutes?: number | "snapshot",
   stagingScope: "customer" | "owner" = "customer",
   ownerLocationId?: string,
 ): Promise<RescheduledBookingReceipt> {
@@ -652,18 +686,46 @@ async function rescheduleBooking(
       const oldStartAt = booking.start_at.toISOString();
       if (newStartAt === oldStartAt) fail("RESCHEDULE_NOT_AVAILABLE");
 
+      let effectiveCutoff =
+        typeof cutoffMinutes === "number" ? cutoffMinutes : undefined;
       try {
-        await assertMayReschedule(client, {
-          tenantId,
-          bookingId: booking.id,
-          staffId: booking.staff_id,
-          locationId: booking.location_id,
-          serviceId: booking.service_id,
-          customerId: booking.customer_id,
-          oldStartAt,
-          oldEndAt: booking.end_at.toISOString(),
-          newStartAt,
-        });
+        if (cutoffMinutes === "snapshot") {
+          const policy = await readBookingPolicySnapshot(
+            client,
+            tenantId,
+            booking.id,
+          );
+          const clock = await client.query<{ now: Date }>(
+            "SELECT clock_timestamp() AS now",
+          );
+          const now = clock.rows[0]?.now;
+          if (
+            !now ||
+            policy.kind !== "snapshot" ||
+            policy.snapshot.rescheduleCutoffMinutes === null ||
+            evaluateBookingPolicyDeadline(
+              policy,
+              "reschedule",
+              now,
+              booking.start_at,
+            ).kind !== "within-deadline"
+          )
+            fail("RESCHEDULE_POLICY_DENIED");
+          effectiveCutoff = policy.snapshot.rescheduleCutoffMinutes;
+        } else {
+          if (!assertMayReschedule) fail("RESCHEDULE_POLICY_DENIED");
+          await assertMayReschedule(client, {
+            tenantId,
+            bookingId: booking.id,
+            staffId: booking.staff_id,
+            locationId: booking.location_id,
+            serviceId: booking.service_id,
+            customerId: booking.customer_id,
+            oldStartAt,
+            oldEndAt: booking.end_at.toISOString(),
+            newStartAt,
+          });
+        }
       } catch {
         // Do not leak internal policy diagnostics into a future API.
         throw new RescheduleBookingFailure("RESCHEDULE_POLICY_DENIED");
@@ -682,7 +744,7 @@ async function rescheduleBooking(
          WHERE tenant_id=$1::uuid AND id=$2::uuid AND status='Confirmed'
            AND ($6::int IS NULL OR (
              start_at > clock_timestamp() + $6::int * interval '1 minute'
-             AND $3::timestamptz > clock_timestamp() + $6::int * interval '1 minute'
+             AND $3::timestamptz > clock_timestamp() + (CASE WHEN $7::boolean THEN 0 ELSE $6::int END) * interval '1 minute'
            ))`,
         [
           tenantId,
@@ -690,7 +752,8 @@ async function rescheduleBooking(
           slot.startAt,
           slot.endAt,
           slot.occupiedUntil,
-          cutoffMinutes ?? null,
+          effectiveCutoff ?? null,
+          cutoffMinutes === "snapshot",
         ],
       );
       if (updated.rowCount !== 1)
