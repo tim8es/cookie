@@ -122,7 +122,7 @@
         {@render overviewUnavailable()}
       </div>
     {:else}
-    <section class="card overview-day-feed" aria-label="Лента дня">
+    <section class="card overview-day-feed" class:overview-empty-feed={data && summary && clock && !loading && !error && !data.entries.length} aria-label="Лента дня">
       <h2>Лента дня</h2>
       {#if !branches.length}
         <p class="empty-mini">Нет филиалов с настроенным часовым поясом.</p>
@@ -216,6 +216,26 @@
   }
   .overview-calendar-action :global(button) {
     width: 100%;
+  }
+  /* RC9.4 empty desktop feed: separate header, empty message, and action. */
+  @media (min-width: 761px) {
+    .overview-empty-feed {
+      padding: 0;
+      gap: 0;
+    }
+    .overview-empty-feed h2 {
+      margin: 0;
+      padding: 20px;
+      border-bottom: 1px solid var(--cookie-border);
+    }
+    .overview-empty-feed .empty-mini {
+      min-height: 0;
+      margin: 0;
+      padding: 28px 20px;
+    }
+    .overview-empty-feed .overview-calendar-action {
+      padding: 20px;
+    }
   }
   /* Keep the service name readable when the tablet overview has two columns. */
   @media (min-width: 761px) and (max-width: 950px) {
