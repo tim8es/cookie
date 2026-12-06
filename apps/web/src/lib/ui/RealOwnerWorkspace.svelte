@@ -36,15 +36,12 @@
 {/snippet}
 
 {#if screen === "home"}
-  {#await import("./PublicBookingLink.svelte") then module}
-    <svelte:component this={module.default} {session} />
-  {/await}
-{/if}
-
-{#if screen === "home"}
   {#await ownerRouteLoaders.home()}
     <PageHeader title="Обзор" organization={session.organizationName} />
     <p class="card" role="status">Загружаем раздел…</p>
+    {#await import("./PublicBookingLink.svelte") then publication}
+      <svelte:component this={publication.default} {session} />
+    {/await}
   {:then module}
     <svelte:component this={module.default}
       {session}
@@ -58,6 +55,9 @@
   {:catch}
     <PageHeader title="Обзор" organization={session.organizationName} />
     {@render loadFailure()}
+    {#await import("./PublicBookingLink.svelte") then publication}
+      <svelte:component this={publication.default} {session} />
+    {/await}
   {/await}
 {:else if screen === "services"}
   {#await ownerRouteLoaders.services()}

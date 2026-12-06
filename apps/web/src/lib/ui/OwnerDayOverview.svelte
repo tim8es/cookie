@@ -13,6 +13,8 @@
   export let session: VerifiedOwnerSession;
   export let reads: OwnerReads;
   export let locations: readonly WorkspaceLocation[];
+  export let overviewReady: boolean;
+  export let overviewUnavailable: Snippet;
   export let selectedId = "";
   export let supportingContent: Snippet<[readonly WorkspaceLocation[]]>;
   export let onOpenCalendar: (locationId: string, visit?: OwnerCalendarVisitTarget) => void;
@@ -21,6 +23,8 @@
   let loading = false;
   let error = "";
   let generation = 0;
+  let mounted = false;
+  let activated = false;
   const limit = 10;
   const currency = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
   const statusNames: Record<CalendarStatus, string> = {
@@ -67,15 +71,29 @@
     }
   }
 
-  onMount(() => {
-    const initial = branches.find((branch) => branch.locationId === selectedId) ?? branches[0];
+  function setAvailability(ready: boolean, nextBranches: readonly WorkspaceLocation[], lastSelected: string): void {
+    if (!mounted || activated === ready) return;
+    activated = ready;
+    if (!ready) {
+      generation++;
+      data = null;
+      error = "";
+      loading = false;
+      return;
+    }
+    const initial = nextBranches.find((branch) => branch.locationId === lastSelected) ?? nextBranches[0];
     void load(initial?.locationId ?? "");
+  }
+
+  $: setAvailability(overviewReady && mounted, branches, selectedId);
+  onMount(() => {
+    mounted = true;
     return () => { generation++; };
   });
 </script>
 
 <section class="owner-day-overview" aria-label="Обзор дня">
-  {#if branches.length}
+  {#if overviewReady && branches.length}
     <div class="overview-context">
       <label class="field">Филиал ленты
         <select value={selectedId} onchange={(event) => void load(event.currentTarget.value)}>
@@ -99,6 +117,11 @@
     {/if}
   {/if}
   <div class="overview-board">
+    {#if !overviewReady}
+      <div class="overview-day-feed">
+        {@render overviewUnavailable()}
+      </div>
+    {:else}
     <section class="card overview-day-feed" aria-label="Лента дня">
       <h2>Лента дня</h2>
       {#if !branches.length}
@@ -138,6 +161,7 @@
         </div>
       {/if}
     </section>
+    {/if}
     <div class="overview-support">
       {@render supportingContent(locations)}
     </div>
