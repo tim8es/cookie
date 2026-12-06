@@ -2405,19 +2405,38 @@ async function main() {
     await requireDom(moveOwnerCdp, "same Confirmed Booking shows moved branch-local start",
       moveOwnerShowsStart(afterMove.rows[0].start_at));
     assert.equal(await evaluate(moveOwnerCdp, moveOwnerShowsStart(beforeMove.rows[0].start_at)), false);
-    moveOwnerCdp.close();
-    moveOwnerCdp = undefined;
-    await moveOwnerBrowser.send("Target.disposeBrowserContext", { browserContextId: moveOwnerContext });
-    moveOwnerBrowser.close();
-    moveOwnerBrowser = undefined;
     await cdp.send("Page.bringToFront");
     console.log("PASS customer move reflected in owner's refreshed calendar: same Booking ID, new branch-local start, Confirmed.");
     await requireDom(cdp,"real cancel action","Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Отменить запись'&&!b.disabled)");
     await button(cdp,"Отменить запись");
     await button(cdp,"Подтвердить отмену");
     await requireDom(cdp,"confirmed persisted cancellation","document.querySelector("+JSON.stringify(historyPanel)+")?.innerText.includes('Отменена клиентом')");
-    const realCancelled=await pool.query("SELECT status FROM cookie_booking.bookings WHERE tenant_id=$1::uuid AND id=$2::uuid",[owner.tenantId,realBooking.rows[0].id]);
-    assert.deepEqual(realCancelled.rows,[{status:"CancelledByClient"}]);
+    const realCancelled=await pool.query("SELECT status,start_at FROM cookie_booking.bookings WHERE tenant_id=$1::uuid AND id=$2::uuid",[owner.tenantId,realBooking.rows[0].id]);
+    assert.deepEqual(realCancelled.rows,[{status:"CancelledByClient",start_at:afterMove.rows[0].start_at}]);
+    await requireDom(moveOwnerCdp, "owner calendar refresh available after customer cancellation",
+      "[...document.querySelectorAll('[data-component=PageHeader] button')].some(b=>b.textContent.trim()==='Обновить'&&!b.disabled)");
+    const moveOwnerCancelRefreshStart=moveOwnerResponses.length;
+    await button(moveOwnerCdp,"Обновить");
+    await poll("fresh owner calendar HTTP 200 after customer cancellation",()=>moveOwnerResponses.slice(moveOwnerCancelRefreshStart).some(r=>r.status===200&&r.path==="/v1/organizations/"+owner.tenantId+"/owner-calendar"));
+    const moveOwnerShowsCancelled = value => `(() => {
+      const matches = document.querySelectorAll(${JSON.stringify(moveOwnerRow)});
+      const row = matches[0]?.closest('.schedule-summary');
+      const intervals = [...(row?.querySelectorAll(':scope > div > p') ?? [])]
+        .map(p => p.textContent.trim()).filter(text => text.includes(' — '));
+      const expected = new Intl.DateTimeFormat('ru-RU', {
+        timeZone: ${JSON.stringify(BRANCH_ZONE)}, dateStyle: 'short', timeStyle: 'short',
+      }).format(new Date(${JSON.stringify(new Date(value).toISOString())}));
+      return matches.length === 1 && row?.querySelector('.status-pill')?.textContent.trim() === 'Отменена клиентом' &&
+        intervals.length === 1 && intervals[0].split(' — ')[0] === expected;
+    })()`;
+    await requireDom(moveOwnerCdp,"same Booking appears cancelled in owner's refreshed calendar",moveOwnerShowsCancelled(realCancelled.rows[0].start_at));
+    console.log("PASS customer cancellation reflected in owner's refreshed calendar: same Booking ID, same moved start, CancelledByClient.");
+    moveOwnerCdp.close();
+    moveOwnerCdp = undefined;
+    await moveOwnerBrowser.send("Target.disposeBrowserContext", { browserContextId: moveOwnerContext });
+    moveOwnerBrowser.close();
+    moveOwnerBrowser = undefined;
+    await cdp.send("Page.bringToFront");
     const receiptCard = "document.querySelector("+JSON.stringify(panel+" .customer-choice-summary")+")";
     await requireDom(cdp,"creation receipt no longer presents cancelled booking as active",
       receiptCard+"?.innerText.includes('Запись изменена после создания') && !"+receiptCard+"?.innerText.includes('Время при создании') && !"+receiptCard+"?.innerText.includes('Статус на момент обновления списка: подтверждена')");
