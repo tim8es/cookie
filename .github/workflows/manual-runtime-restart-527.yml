@@ -523,6 +523,11 @@ jobs:
             // Do not log credentials, proofs, state.json
             // or complete error objects.
             console.error("FAIL during: " + phase);
+            if (active) {
+              const safe = active.output.match(/Local staging failed during [a-zA-Z ]+\./g);
+              for (const item of safe ?? []) console.error(item);
+              console.error("Launcher exited: " + active.ended + "; exit code: " + active.code);
+            }
             process.exitCode = 1;
           } finally {
             if (active && !active.ended) {
