@@ -145,6 +145,23 @@
     border-bottom: 1px solid var(--border);
   }
   .owner-visit-shell-header h2 { font-size: 18px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  /* RC9.4 distinguishes a drawer title from the booking layout title. */
+  .owner-visit-shell:not(.cancel-confirmation) .owner-visit-shell-header h2 {
+    font-size: 22px;
+    font-weight: 650;
+    line-height: 1.25;
+    letter-spacing: -0.025em;
+  }
+  .owner-visit-shell.reschedule .owner-visit-shell-header h2 {
+    font-family: var(--cookie-font-editorial);
+    font-size: clamp(30px, 3.25vw, 42px);
+    font-weight: 400;
+    line-height: 1.1;
+    letter-spacing: -0.035em;
+  }
+  @media (max-width: 700px) {
+    .owner-visit-shell.reschedule .owner-visit-shell-header h2 { font-size: 30px; }
+  }
   .owner-visit-shell-header h2:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
   .owner-visit-shell-header :global(.owner-visit-shell-close) { min-width: 44px; min-height: 44px; font-size: 22px; }
   .owner-visit-shell-body { min-height: 0; min-width: 0; overflow-y: auto; padding: 0 24px 24px; }

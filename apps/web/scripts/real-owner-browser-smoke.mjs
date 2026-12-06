@@ -208,6 +208,33 @@ async function captureRealVisual(cdp, key) {
       assert.equal(metadata.height,height);
       assert.equal(metadata.dpr,1);
       await checkWidth(cdp,"real visual "+key+" "+width);
+      if (["B-05-confirmed-detail", "B-05-reschedule-slots"].includes(key) &&
+          [320, 375, 1366].includes(width)) {
+        const move = key === "B-05-reschedule-slots";
+        const geometry = await evaluate(cdp, `(() => {
+          const dialog = document.querySelector("dialog.owner-visit-shell[open]");
+          const title = dialog?.querySelector("[data-visit-shell-title]");
+          const close = dialog?.querySelector("button[data-visit-shell-close]");
+          if (!dialog || !title || !close) return null;
+          const h = title.getBoundingClientRect(), b = close.getBoundingClientRect();
+          const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+          const range = document.createRange();
+          range.selectNodeContents(title);
+          return {
+            move: dialog.classList.contains("reschedule"),
+            size: getComputedStyle(title).fontSize,
+            closeVisible: !close.disabled && close.contains(hit) &&
+              b.width >= 43.5 && b.height >= 43.5 && b.left >= -0.5 &&
+              b.right <= innerWidth + 0.5 && b.top >= -0.5 && b.bottom <= innerHeight + 0.5,
+            separated: h.right <= b.left + 0.5 &&
+              [...range.getClientRects()].every(rect => rect.right <= b.left + 0.5),
+          };
+        })()`);
+        assert.deepEqual(geometry, {
+          move, size: move ? (width === 1366 ? "42px" : "30px") : "22px",
+          closeVisible: true, separated: true,
+        }, "B-05 header geometry at " + width + "px");
+      }
       if (key === "B-03-empty-day") {
         // innerWidth includes the classic scrollbar; compare to usable width.
         const layout = await evaluate(cdp, `(() => {
@@ -2509,7 +2536,7 @@ async function main() {
     const chosen=ownerEditRoot+"?.querySelector("+JSON.stringify(`button[data-slot-start="${ownerMoveStart}"]`)+")";
     const chosenLabel=await evaluate(cdp,`${chosen}.getAttribute('aria-label')`);
     await evaluate(cdp,`${chosen}.focus()`);
-    for(const [w,h] of [[375,812],[1366,900],[375,812]]) {
+    for(const [w,h] of [[375,812],[1366,900],[320,568],[375,812]]) {
       await viewport(cdp,w,h);
       await requireDom(cdp,`selected details visible ${w}`,`${timesVisible}`);
       assert.equal(await evaluate(cdp,`${times}[0].textContent.trim()`),previousTime);
