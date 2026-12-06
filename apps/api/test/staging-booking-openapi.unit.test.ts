@@ -13,7 +13,7 @@ interface HandlerResponse {
   headers: Record<string, { schema: { const: string } }>;
   content: {
     "application/json": {
-      schema: { properties: { error: { enum: string[] } } };
+      schema: Parameters<typeof assertSchema>[0];
     };
   };
 }
@@ -55,6 +55,11 @@ const cases = [
     group: "create",
   },
   { route: "staging-customer-history", method: "GET", group: "read" },
+  {
+    route: "staging-customer-bookings/{bookingId}/capability",
+    method: "GET",
+    group: "snapshot",
+  },
   {
     route: "staging-customer-cancellation/capability",
     method: "GET",
@@ -139,13 +144,16 @@ test("customer Booking routes are opt-in and fail closed", async () => {
     },
   };
   const dependencies = { pool, verifier, enabled: true };
-  const app = createApp(pool, {
+  const legacyApp = createApp(pool, {
     stagingPublicationRoutes: dependencies,
     stagingCustomerBookingRoutes: dependencies,
     stagingCustomerCancellationRoutes: { ...dependencies, cutoffMinutes: 0 },
     stagingCustomerRescheduleRoutes: { ...dependencies, cutoffMinutes: 0 },
   });
   const disabled = createApp(pool);
+  const snapshotApp = createApp(pool, {
+    stagingCustomerBookingRoutes: { ...dependencies, policySnapshot: true },
+  });
   try {
     assert.deepEqual(
       Object.keys(spec.paths).sort(),
@@ -160,6 +168,10 @@ test("customer Booking routes are opt-in and fail closed", async () => {
       };
       const unmounted = await disabled.inject(input);
       assert.equal(unmounted.statusCode, 404, op.operationId);
+      const app = item.group === "snapshot" ? snapshotApp : legacyApp;
+      if (item.group === "snapshot") {
+        assert.equal((await legacyApp.inject(input)).statusCode, 404);
+      }
       const beforeDenials = databaseCalls;
       const check = (
         status: number,
@@ -174,8 +186,7 @@ test("customer Booking routes are opt-in and fail closed", async () => {
         const contract = op.responses[String(status)];
         assert.ok(contract);
         const schema = contract.content["application/json"].schema;
-        const codes = schema.properties.error.enum;
-        assert.ok(codes.includes(error));
+        assertSchema(schema, response.json());
         assert.deepEqual(response.json(), { error });
         for (const [name, header] of Object.entries(contract.headers)) {
           const actual = response.headers[name.toLowerCase()];
@@ -215,7 +226,8 @@ test("customer Booking routes are opt-in and fail closed", async () => {
       assert.ok(databaseCalls > before, op.operationId);
     }
   } finally {
-    await app.close();
+    await legacyApp.close();
+    await snapshotApp.close();
     await disabled.close();
   }
 });
