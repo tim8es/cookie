@@ -1301,8 +1301,11 @@ async function main() {
     );
     assert.deepEqual(beforeStaffReload.rows[0], { profiles: 1, receipts: 1 });
     assert.equal(await evaluate(cdp, "localStorage.length + sessionStorage.length"), 0);
+    await button(cdp, "Выйти");
+    await requireDom(cdp, "server logout after uncertain Staff create", "document.body.innerText.includes('Вы вышли') && !document.querySelector('.real-owner-nav')");
     await cdp.send("Page.reload", { ignoreCache: true });
     script = await loadAndEnterTelegram(cdp, origin, signedProof(botToken, userId), undefined, "business");
+    await requireDom(cdp, "same owner identity authenticated after reload", "document.querySelector('.real-owner-nav')");
     await button(cdp, "Мастера");
     await requireDom(cdp, "same owner identity reauthenticated after Staff create reload",
       "document.querySelector('.real-owner-nav') && location.pathname==='/staff'");
