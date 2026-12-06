@@ -281,7 +281,7 @@ async function captureRealVisual(cdp, key) {
           document.querySelectorAll(".day-visits-list [data-component=VisitRow]").length===3 &&
           !document.querySelector("dialog[open]")`);
       }
-      const metadata = await evaluate(cdp,`(async()=>{
+      const measure = anchor => evaluate(cdp,`(async()=>{
         window.scrollTo(0,0);
         const label = ({
           "B-05-cancel-confirmation":"Подтвердить отмену",
@@ -297,12 +297,12 @@ async function captureRealVisual(cdp, key) {
         if(panel){
           const scroller=panel.querySelector(".day-visits-scroll");
           if(scroller)scroller.scrollTop=0;
-          if(innerWidth===375){
-            panel.scrollIntoView({block:"start",inline:"nearest",behavior:"instant"});
-            window.scrollBy({top:-80,behavior:"instant"});
-          }
         }
         await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        if(panel && ${JSON.stringify(anchor)}!==null){
+          window.scrollTo({top:scrollY+panel.getBoundingClientRect().top-${JSON.stringify(anchor)},left:0,behavior:"instant"});
+          await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        }
         const box=node=>{const {left,top,right,bottom,width,height}=node.getBoundingClientRect();return {left,top,right,bottom,width,height}};
         const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),
           panelScroll:panel.querySelector(".day-visits-scroll")?.scrollTop??0,
@@ -319,6 +319,22 @@ async function captureRealVisual(cdp, key) {
           fontFamily:getComputedStyle(document.body).fontFamily,
           route:location.pathname};
       })()`);
+      const anchor=width===375?335:200;
+      let topOfPage;
+      if(key==="B-04-day-visits"){
+        const top=await measure(null);
+        assert.equal(top.dayGeometry.scrollY,0);
+        assert.equal(top.dayGeometry.scrollX,0);
+        const shot=await cdp.send("Page.captureScreenshot",{format:"png",fromSurface:true,captureBeyondViewport:false});
+        const bytes=Buffer.from(shot.data,"base64");
+        assert.ok(bytes.length>1500);
+        assert.equal(bytes.readUInt32BE(16),width);
+        assert.equal(bytes.readUInt32BE(20),height);
+        const file=key+"-"+width+"-top.png";
+        writeFileSync(join(visualDir,file),bytes,{flag:"wx"});
+        topOfPage={file,scrollAnchor:"page-start",dayGeometry:top.dayGeometry};
+      }
+      const metadata=await measure(key==="B-04-day-visits"?anchor:null);
       assert.equal(metadata.width,width);
       assert.equal(metadata.height,height);
       assert.equal(metadata.dpr,1);
@@ -326,6 +342,7 @@ async function captureRealVisual(cdp, key) {
       if(key==="B-04-day-visits"){
         const g=metadata.dayGeometry;
         assert.ok(g&&g.panel.width>0&&g.panel.height>0&&g.panelScroll===0&&Math.abs(g.scrollX)<=1);
+        assert.ok(Math.abs(g.panel.top-anchor)<=2,"B-04 runtime panel anchor not reached: "+JSON.stringify(g));
         assert.deepEqual(g.rows.map(({time,service,staff,status})=>({time:time?.slice(0,5),service,staff,status})),
           dayFixture.visits.map(({time,service,staff})=>({time,service,staff,status:"Подтверждена"})));
         assert.ok(g.rows.every(r=>r.visible&&r.bounds.width>0&&r.bounds.height>0&&r.bounds.top>=-1&&r.bounds.bottom<=height+1),
@@ -429,7 +446,7 @@ async function captureRealVisual(cdp, key) {
       visualRecords.push({key,...visualStates[key],route:publicRoute,file,...metadata,
         actual:"CAPTURED",reference:"NOT RUN",diff:"NOT RUN",visualAcceptance:"NOT RUN",
         ...(authGeometry ? {authGeometry} : {}),
-        ...(key==="B-04-day-visits" ? {dayFixture,scrollAnchor:width===375?"visit-panel-start-with-80px-inset":"page-start",
+        ...(key==="B-04-day-visits" ? {dayFixture,scrollAnchor:"visit-panel-top",anchorTargetPx:anchor,anchorActualPx:metadata.dayGeometry.panel.top,topOfPage,
           comparability:"PANEL STRUCTURE ONLY",pixelAcceptance:"BLOCKED",
           comparisonReason:"Same confirmed visit times and services; original displays customer labels, runtime displays staff and status; other controls and fonts differ."} : {})});
       if (key === "B-06-service-directory" && width === 320) {
