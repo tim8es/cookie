@@ -13,6 +13,11 @@ import { parseStagingRescheduleCutoff } from "./staging-customer-reschedule-http
 import { parseStagingOwnerCancellationCutoff } from "./staging-owner-calendar-cancellation-http.js";
 import { parseStagingOwnerRescheduleCutoff } from "./staging-owner-calendar-reschedule-http.js";
 import { parseControlledAppearanceMode } from "./staging-appearance-mode.js";
+import {
+  customerBookingPolicyRuntimeOptions,
+  ownerBookingPolicyRuntimeOptions,
+  parseControlledBookingPolicyMode,
+} from "./staging-booking-policy-mode.js";
 import { parseConfig } from "./config.js";
 import { registerCompiledWeb } from "./static-web.js";
 import { resolvePublicBookingCatalog } from "./public-booking-http.js";
@@ -50,6 +55,12 @@ if (publicBookingEnabled && !stagingCustomerBookingEnabled)
 if (stagingCustomerBookingEnabled && !stagingPublicationEnabled) {
   throw new Error("Staging customer booking requires staging publication");
 }
+const stagingBookingPolicyEnabled = parseControlledBookingPolicyMode(
+  process.env.COOKIE_STAGING_BOOKING_POLICY_MODE,
+  stagingPublicationEnabled,
+  publicBookingEnabled,
+  config.host,
+);
 const stagingCancellationCutoff = parseStagingCancellationCutoff(
   process.env.COOKIE_STAGING_CUSTOMER_CANCEL_CUTOFF_MINUTES,
 );
@@ -109,8 +120,13 @@ const tenantSessionVerifier = createTenantSessionVerifier(
   telegramSessions,
   identitySessionProviders,
 );
+const bookingPolicyOptions = ownerBookingPolicyRuntimeOptions(
+  stagingBookingPolicyEnabled,
+  tenantSessionVerifier ? { pool, verifier: tenantSessionVerifier } : null,
+);
 const app = createApp(pool, {
   logger: true,
+  ...bookingPolicyOptions,
   databaseReadiness: await createMigrationReadiness(
     pool,
     resolve(process.cwd(), "db/migrations"),
@@ -162,31 +178,16 @@ const app = createApp(pool, {
           verifier: tenantSessionVerifier,
           enabled: publicBookingEnabled,
         },
-        stagingCustomerBookingRoutes: {
-          pool,
-          verifier: tenantSessionVerifier,
-          enabled: stagingCustomerBookingEnabled,
-        },
-        ...(stagingCancellationCutoff === undefined
-          ? {}
-          : {
-              stagingCustomerCancellationRoutes: {
-                pool,
-                verifier: tenantSessionVerifier,
-                enabled: true,
-                cutoffMinutes: stagingCancellationCutoff,
-              },
-            }),
-        ...(stagingRescheduleCutoff === undefined
-          ? {}
-          : {
-              stagingCustomerRescheduleRoutes: {
-                pool,
-                verifier: tenantSessionVerifier,
-                enabled: true,
-                cutoffMinutes: stagingRescheduleCutoff,
-              },
-            }),
+        ...customerBookingPolicyRuntimeOptions(
+          stagingBookingPolicyEnabled,
+          {
+            pool,
+            verifier: tenantSessionVerifier,
+            enabled: stagingCustomerBookingEnabled,
+          },
+          stagingCancellationCutoff,
+          stagingRescheduleCutoff,
+        ),
         sessionRoutes: {
           verifier: tenantSessionVerifier,
           policy: postgresTenantPolicyGuard(pool),

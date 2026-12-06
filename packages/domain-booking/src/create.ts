@@ -16,6 +16,10 @@ import { requireTenantPermission } from "../../platform-identity/src/index.js";
 import { readStagingCustomerContext } from "../../domain-customers/src/index.js";
 import { lockLiveStagingGrant } from "../../domain-entitlement/src/index.js";
 import type { TrustedActor } from "../../platform-identity/src/index.js";
+import {
+  persistBookingPolicySnapshot,
+  type ResolveBookingPolicySnapshot,
+} from "./policy-snapshot.js";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -243,6 +247,25 @@ export async function createBookingInternal(
   return createBooking(pool, input, { kind: "internal", assertEntitled });
 }
 
+/** Explicit internal opt-in only; no HTTP adapter enables this path. */
+export async function createBookingInternalWithPolicySnapshot(
+  pool: Pool,
+  input: InternalCreateBooking,
+  assertEntitled: AssertBookingEntitlement,
+  resolvePolicySnapshot: ResolveBookingPolicySnapshot,
+): Promise<ConfirmedBookingReceipt> {
+  if (
+    typeof assertEntitled !== "function" ||
+    typeof resolvePolicySnapshot !== "function"
+  )
+    return invalid();
+  return createBooking(pool, input, {
+    kind: "internal",
+    assertEntitled,
+    resolvePolicySnapshot,
+  });
+}
+
 type CustomerSelection = Omit<InternalCreateBooking, "customerId">;
 export type StagingCustomerCreateBooking = CustomerSelection;
 
@@ -260,13 +283,33 @@ export async function createStagingCustomerBooking(
   });
 }
 
+/** Controlled server-side opt-in. The existing staging and public-link
+ * entry point keeps its behavior until the per-booking client flow is ready. */
+export async function createStagingCustomerBookingWithPolicySnapshot(
+  pool: Pool,
+  input: StagingCustomerCreateBooking,
+  resolvePolicySnapshot: ResolveBookingPolicySnapshot,
+): Promise<ConfirmedBookingReceipt> {
+  if (typeof resolvePolicySnapshot !== "function") return invalid();
+  return createBooking(pool, input, {
+    kind: "staging",
+    assertPublicationScope: undefined,
+    resolvePolicySnapshot,
+  });
+}
+
 async function createBooking(
   pool: Pool,
   request: InternalCreateBooking | StagingCustomerCreateBooking,
   mode:
-    | { kind: "internal"; assertEntitled: AssertBookingEntitlement }
+    | {
+        kind: "internal";
+        assertEntitled: AssertBookingEntitlement;
+        resolvePolicySnapshot?: ResolveBookingPolicySnapshot;
+      }
     | {
         kind: "staging";
+        resolvePolicySnapshot?: ResolveBookingPolicySnapshot;
         assertPublicationScope:
           | ((client: PoolClient) => Promise<void>)
           | undefined;
@@ -445,6 +488,18 @@ async function createBooking(
           result.priceKopecks,
         ],
       );
+      if (mode.resolvePolicySnapshot) {
+        const snapshot = await mode.resolvePolicySnapshot(client, {
+          tenantId,
+          serviceId: input.serviceId,
+        });
+        await persistBookingPolicySnapshot(
+          client,
+          tenantId,
+          bookingId,
+          snapshot,
+        );
+      }
       await enqueueOutbox(client, {
         tenantId,
         dedupeKey: `booking.created:${bookingId}`,
