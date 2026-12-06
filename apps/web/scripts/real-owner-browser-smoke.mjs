@@ -182,12 +182,21 @@ async function checkAuthEntryWidth(cdp, screen) {
 const visualDir = resolve("apps/web/artifacts/real-runtime-visual");
 const visualWidths = [[320,568],[375,812],[768,900],[1366,900],[1440,900]];
 const authVisualWidths = visualWidths.filter(([width]) => [320,375,1366].includes(width));
+// Exact synthetic visit facts from the pinned RC9.4 original, branch Central.
+const dayVisualWidths = [[375,812],[1366,900]];
+const dayFixture = {date:"2026-11-23",branch:"Центр",timeZone:"Europe/Moscow",
+  visits:[
+    {time:"10:00",customer:"Клиент 01",staff:"Анна К.",service:"Женская стрижка",minutes:60,priceKopecks:280000},
+    {time:"11:00",customer:"Клиент 02",staff:"Мария В.",service:"Окрашивание в один тон",minutes:120,priceKopecks:540000},
+    {time:"13:00",customer:"Клиент 03",staff:"Анна К.",service:"Укладка",minutes:45,priceKopecks:180000},
+  ]};
 const visualStates = {
   "B-01-role-choice": { screen:"B-01", actor:"anonymous", state:"role-choice" },
   "B-01-login": { screen:"B-01", actor:"anonymous", state:"telegram-login" },
   "B-01-registration": { screen:"B-01", actor:"anonymous", state:"telegram-registration" },
   "B-03-empty-day": { screen:"B-03", actor:"owner", state:"authorized-empty-day" },
   "B-04-month": { screen:"B-04", actor:"owner", state:"authorized-month-summary" },
+  "B-04-day-visits": { screen:"B-04", actor:"owner", state:"authorized-confirmed-day-visits" },
   "B-05-confirmed-detail": { screen:"B-05", actor:"owner", state:"confirmed-detail" },
   "B-05-reschedule-slots": { screen:"B-05", actor:"owner", state:"reschedule-slots" },
   "B-05-cancel-confirmation": { screen:"B-05", actor:"owner", state:"cancel-confirmation" },
@@ -209,7 +218,7 @@ const authCaptureControls = {
   },
 };
 function captureWidths(key) {
-  return Object.hasOwn(authCaptureControls,key) ? authVisualWidths : visualWidths;
+  return key==="B-04-day-visits" ? dayVisualWidths : Object.hasOwn(authCaptureControls,key) ? authVisualWidths : visualWidths;
 }
 
 async function checkAuthCapture(cdp, key, width) {
@@ -258,6 +267,20 @@ async function captureRealVisual(cdp, key) {
   try {
     for (const [width,height] of captureWidths(key)) {
       await viewport(cdp,width,height);
+      if(key==="B-04-day-visits"){
+        // Match the prototype's responsive disclosure using the real UI control.
+        const expanded=width===1366;
+        await evaluate(cdp,`(()=>{
+          const toggle=document.querySelector(".owner-timeline-toggle");
+          if(toggle&&toggle.getAttribute("aria-expanded")!==String(${expanded}))toggle.click();
+        })()`);
+        await requireDom(cdp,"B-04 responsive day capture",`document.querySelector(".owner-timeline-toggle")?.getAttribute("aria-expanded")===String(${expanded}) &&
+          Boolean(document.querySelector(".owner-day-timeline"))===${expanded} &&
+          document.querySelector('[data-component=Segment] button[aria-pressed=true]')?.textContent.trim()==="День" &&
+          document.querySelector(".owner-calendar input[type=date]")?.value===${JSON.stringify(dayFixture.date)} &&
+          document.querySelectorAll(".day-visits-list [data-component=VisitRow]").length===3 &&
+          !document.querySelector("dialog[open]")`);
+      }
       const metadata = await evaluate(cdp,`(async()=>{
         window.scrollTo(0,0);
         const label = ({
@@ -270,8 +293,27 @@ async function captureRealVisual(cdp, key) {
           button.scrollIntoView({block:"center",behavior:"instant"});
         }
         await document.fonts.ready;
+        const panel = ${JSON.stringify(key)}==="B-04-day-visits" ? document.querySelector(".day-visits") : null;
+        if(panel){
+          const scroller=panel.querySelector(".day-visits-scroll");
+          if(scroller)scroller.scrollTop=0;
+          if(innerWidth===375){
+            panel.scrollIntoView({block:"start",inline:"nearest",behavior:"instant"});
+            window.scrollBy({top:-80,behavior:"instant"});
+          }
+        }
         await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-        return {width:innerWidth,height:innerHeight,dpr:devicePixelRatio,
+        const box=node=>{const {left,top,right,bottom,width,height}=node.getBoundingClientRect();return {left,top,right,bottom,width,height}};
+        const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),
+          panelScroll:panel.querySelector(".day-visits-scroll")?.scrollTop??0,
+          rows:[...panel.querySelectorAll(".day-visits-list [data-component=VisitRow]")].map(row=>({
+            time:row.querySelector(".rhythm-trailing")?.textContent.trim(),
+            service:row.querySelector(".rhythm-copy strong")?.textContent.trim(),
+            staff:row.querySelector(".rhythm-copy small")?.textContent.trim(),
+            status:row.querySelector(".rhythm-copy small:last-child")?.textContent.trim(),
+            bounds:box(row),visible:row.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}),
+          }))} : undefined;
+        return {width:innerWidth,height:innerHeight,dpr:devicePixelRatio,dayGeometry,
           locale:navigator.language,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,
           colorScheme:matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light",
           fontFamily:getComputedStyle(document.body).fontFamily,
@@ -281,6 +323,15 @@ async function captureRealVisual(cdp, key) {
       assert.equal(metadata.height,height);
       assert.equal(metadata.dpr,1);
       await checkWidth(cdp,"real visual "+key+" "+width);
+      if(key==="B-04-day-visits"){
+        const g=metadata.dayGeometry;
+        assert.ok(g&&g.panel.width>0&&g.panel.height>0&&g.panelScroll===0&&Math.abs(g.scrollX)<=1);
+        assert.deepEqual(g.rows.map(({time,service,staff,status})=>({time:time?.slice(0,5),service,staff,status})),
+          dayFixture.visits.map(({time,service,staff})=>({time,service,staff,status:"Подтверждена"})));
+        assert.ok(g.rows.every(r=>r.visible&&r.bounds.width>0&&r.bounds.height>0&&r.bounds.top>=-1&&r.bounds.bottom<=height+1),
+          "B-04 runtime visits must be in viewport: "+JSON.stringify(g));
+        console.log("B04_DAY_GEOMETRY "+JSON.stringify({width,geometry:g}));
+      }
       if (key === "B-06-service-directory" && width === 320) {
         await requireDom(cdp,"B-06 fits usable viewport at 320px",`(()=>{
           const root=document.documentElement;
@@ -377,7 +428,10 @@ async function captureRealVisual(cdp, key) {
       const publicRoute=["/","/overview","/calendar","/services","/staff","/schedule","/locations"].includes(route)?route:"other";
       visualRecords.push({key,...visualStates[key],route:publicRoute,file,...metadata,
         actual:"CAPTURED",reference:"NOT RUN",diff:"NOT RUN",visualAcceptance:"NOT RUN",
-        ...(authGeometry ? {authGeometry} : {})});
+        ...(authGeometry ? {authGeometry} : {}),
+        ...(key==="B-04-day-visits" ? {dayFixture,scrollAnchor:width===375?"visit-panel-start-with-80px-inset":"page-start",
+          comparability:"PANEL STRUCTURE ONLY",pixelAcceptance:"BLOCKED",
+          comparisonReason:"Same confirmed visit times and services; original displays customer labels, runtime displays staff and status; other controls and fonts differ."} : {})});
       if (key === "B-06-service-directory" && width === 320) {
         // Preserve the ordinary top-of-page image; additionally show the
         // actual first service and its edit action after vertical scrolling.
@@ -433,6 +487,62 @@ async function captureRealVisual(cdp, key) {
       const panel = document.querySelector("dialog[open]");
       if (panel) panel.scrollTop = ${priorPanelScroll};
     })()`);
+  }
+}
+
+// Temporary read fixtures, after the existing calendar lifecycle checks. Never
+// enable booking writes or call a mock API; only the guarded loopback test DB.
+async function captureB04DayFixture(cdp,pool,owner){
+  const tenant=owner.tenantId,location=owner.locationId;
+  const staff=new Map(["Анна К.","Мария В."].map(name=>[name,randomUUID()]));
+  const rows=dayFixture.visits.map(v=>({...v,serviceId:randomUUID(),customerId:randomUUID(),bookingId:randomUUID()}));
+  const previous=await evaluate(cdp,"({width:innerWidth,height:innerHeight})");
+  await runSqlTransaction(pool,async client=>{
+    const branch=await client.query("SELECT time_zone FROM cookie_tenancy.locations WHERE tenant_id=$1 AND id=$2",[tenant,location]);
+    assert.deepEqual(branch.rows,[{time_zone:dayFixture.timeZone}],"Expected the original synthetic Moscow branch");
+    for(const [name,id] of staff){
+      await client.query("INSERT INTO cookie_staff.staff_profiles(tenant_id,id,display_name,active,bookable) VALUES($1,$2,$3,true,false)",[tenant,id,name]);
+      await client.query("INSERT INTO cookie_staff.location_assignments(tenant_id,staff_id,location_id) VALUES($1,$2,$3)",[tenant,id,location]);
+    }
+    for(const row of rows){
+      const id=staff.get(row.staff);
+      await client.query("INSERT INTO cookie_catalog.services(tenant_id,id,display_name,duration_minutes,base_price_kopecks) VALUES($1,$2,$3,$4,$5)",[tenant,row.serviceId,row.service,row.minutes,row.priceKopecks]);
+      await client.query("INSERT INTO cookie_staff.service_assignments(tenant_id,staff_id,location_id,service_id) VALUES($1,$2,$3,$4)",[tenant,id,location,row.serviceId]);
+      await client.query("INSERT INTO cookie_customers.customers(tenant_id,id) VALUES($1,$2)",[tenant,row.customerId]);
+      await client.query(`INSERT INTO cookie_booking.bookings
+        (tenant_id,id,customer_id,staff_id,location_id,service_id,status,start_at,end_at,occupied_until,service_duration_minutes_snapshot,post_service_buffer_minutes_snapshot,price_kopecks_snapshot)
+        VALUES($1,$2,$3,$4,$5,$6,'Confirmed',$7::timestamptz,$7::timestamptz+$8::int*interval '1 minute',$7::timestamptz+$8::int*interval '1 minute',$8,0,$9)`,
+        [tenant,row.bookingId,row.customerId,id,location,row.serviceId,dayFixture.date+"T"+row.time+":00+03:00",row.minutes,row.priceKopecks]);
+    }
+  });
+  try {
+    await viewport(cdp,1366,900);
+    await button(cdp,"Филиалы");
+    await requireDom(cdp,"B-04 visual calendar unmounted","location.pathname==='/locations'&&!document.querySelector('.owner-calendar')");
+    await button(cdp,"Календарь");
+    await requireDom(cdp,"B-04 visual calendar ready","document.querySelector('.calendar-toolbar select')?.disabled===false");
+    await fill(cdp,".calendar-toolbar select",location,"change");
+    await requireDom(cdp,"B-04 visual Moscow branch selected",`document.querySelector(".calendar-toolbar select")?.value===${JSON.stringify(location)} &&
+      document.querySelector(".calendar-toolbar input[type=date]")?.disabled===false`);
+    await fill(cdp,".calendar-toolbar input[type=date]",dayFixture.date,"change");
+    await requireDom(cdp,"B-04 exact persisted fixture read",`document.querySelector(".calendar-toolbar input[type=date]")?.value===${JSON.stringify(dayFixture.date)} &&
+      document.querySelector(".day-visits-head span")?.textContent.trim()==="3" &&
+      ${JSON.stringify(rows.map(row=>row.bookingId))}.every(id=>!!document.querySelector('.owner-calendar-group [data-booking-id="'+id+'"]'))`);
+    await captureRealVisual(cdp,"B-04-day-visits");
+  } finally {
+    await runSqlTransaction(pool,async client=>{
+      for(const row of rows){
+        await client.query("DELETE FROM cookie_booking.bookings WHERE tenant_id=$1 AND id=$2",[tenant,row.bookingId]);
+        await client.query("DELETE FROM cookie_customers.customers WHERE tenant_id=$1 AND id=$2",[tenant,row.customerId]);
+        await client.query("DELETE FROM cookie_staff.service_assignments WHERE tenant_id=$1 AND staff_id=$2 AND location_id=$3 AND service_id=$4",[tenant,staff.get(row.staff),location,row.serviceId]);
+        await client.query("DELETE FROM cookie_catalog.services WHERE tenant_id=$1 AND id=$2",[tenant,row.serviceId]);
+      }
+      for(const id of staff.values()){
+        await client.query("DELETE FROM cookie_staff.location_assignments WHERE tenant_id=$1 AND staff_id=$2 AND location_id=$3",[tenant,id,location]);
+        await client.query("DELETE FROM cookie_staff.staff_profiles WHERE tenant_id=$1 AND id=$2",[tenant,id]);
+      }
+    });
+    await viewport(cdp,previous.width,previous.height);
   }
 }
 
@@ -2202,6 +2312,7 @@ async function main() {
     }
 
 
+    await captureB04DayFixture(cdp,pool,owner);
     await button(cdp, "Выйти");
     await requireDom(cdp, "calendar owner logout", "document.body.innerText.includes('Вы вышли')");
     // Launch a fresh verified session, then simulate tab resume after local expiry.
