@@ -34,6 +34,54 @@ function validCutoff(value: unknown): boolean {
   );
 }
 
+export type BookingPolicyDeadline =
+  | { readonly kind: "within-deadline" }
+  | {
+      readonly kind: "administrator";
+      readonly reason: "legacy" | "no-rule" | "deadline-passed";
+    }
+  | { readonly kind: "unknown" };
+
+/**
+ * Evaluate only the immutable terms and the current Booking start time.
+ * The caller supplies server time. This is not authorization, a slot check,
+ * or permission to mutate a Booking. Never resolve live settings here.
+ */
+export function evaluateBookingPolicyDeadline(
+  policy: StoredBookingPolicy | null | undefined,
+  operation: "cancel" | "reschedule",
+  now: Date,
+  startAt: Date,
+): BookingPolicyDeadline {
+  if (
+    (operation !== "cancel" && operation !== "reschedule") ||
+    !(now instanceof Date) ||
+    !(startAt instanceof Date) ||
+    !Number.isFinite(now.getTime()) ||
+    !Number.isFinite(startAt.getTime())
+  )
+    return { kind: "unknown" };
+  if (policy?.kind === "legacy")
+    return { kind: "administrator", reason: "legacy" };
+  if (
+    policy?.kind !== "snapshot" ||
+    !policy.snapshot ||
+    !validCutoff(policy.snapshot.cancelCutoffMinutes) ||
+    !validCutoff(policy.snapshot.rescheduleCutoffMinutes)
+  )
+    return { kind: "unknown" };
+
+  const cutoff =
+    operation === "cancel"
+      ? policy.snapshot.cancelCutoffMinutes
+      : policy.snapshot.rescheduleCutoffMinutes;
+  if (cutoff === null) return { kind: "administrator", reason: "no-rule" };
+  // Strict boundary, matching the existing staging deadline comparison.
+  return now.getTime() < startAt.getTime() - cutoff * 60_000
+    ? { kind: "within-deadline" }
+    : { kind: "administrator", reason: "deadline-passed" };
+}
+
 /**
  * Caller must already have authorized the existing Booking in this same
  * transaction. Both IDs come from that trusted Booking context. This read
