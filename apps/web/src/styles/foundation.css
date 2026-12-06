@@ -243,6 +243,10 @@ h1,h2,h3 { color: var(--cookie-ink); letter-spacing: -.035em; }
     padding: 18px clamp(16px, 2.3vw, 32px) 40px;
   }
 }
+@media (max-width: 360px) {
+  /* B-06: let the service catalog fit the usable viewport with classic scrollbars. */
+  body:has(.verified-owner-shell .service-catalog) { min-width: 0; }
+}
 @media (max-width: 680px) {
   /* B-03: classic scrollbars reduce the layout viewport below 320px. */
   body:has(.verified-owner-shell .owner-day-overview),

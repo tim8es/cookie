@@ -739,7 +739,9 @@
   }
 </script>
 
-<section bind:this={authRoot} class="identity-auth-page" aria-labelledby="identity-auth-title">
+<section bind:this={authRoot} class="identity-auth-page"
+  class:identity-auth-entry={!identitySession && !signingOut && (page === "choose-role" || page === "login" || page === "register")}
+  aria-labelledby="identity-auth-title">
   <div class="identity-auth-card">
     <span class="identity-auth-overline">kuki / ПРОВЕРЕННЫЙ ВХОД</span>
     {#if signingOut}
