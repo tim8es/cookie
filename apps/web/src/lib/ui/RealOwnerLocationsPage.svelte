@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Plus } from "@lucide/svelte";
+  import { MapPin, Plus } from "@lucide/svelte";
   import ActionButton from "../components/rhythm/ActionButton.svelte";
   import PageHeader from "../components/rhythm/PageHeader.svelte";
   import { onMount } from "svelte";
@@ -163,10 +163,10 @@
   <div class="alert-ok" role="status"><p>{notice}</p></div>
 {/if}
 
-<div class="workspace-grid">
-  <section class="card">
+<div class="location-workspace">
+  <section class="card location-list" aria-label="Филиалы салона">
     <div class="card-title">
-      <h2>Сохранённые филиалы</h2>
+      <h2>Рабочие филиалы</h2>
       {#if loaded && !loading}<span class="counter-pill">{locations.length}</span>{/if}
     </div>
     <ThemeScope>
@@ -177,7 +177,7 @@
           actionLabel={!saving && !uncertain ? "Добавить филиал" : undefined}
           onAction={() => locationNameInput?.focus()} />
       {:else if loaded}
-        <div class="rhythm-stack location-directory" aria-label="Фильтры филиалов">
+        <div class="location-directory" aria-label="Фильтры филиалов">
           <label class="field">Поиск филиалов
             <Input type="search" bind:value={query} placeholder="Название или часовой пояс" />
           </label>
@@ -192,7 +192,11 @@
               <RecordRow record={{
                 title: location.displayName,
                 subtitle: location.timeZone ?? "Часовой пояс не задан",
-              }} />
+              }}>
+                {#snippet leading()}
+                  <span class="location-pin"><MapPin size={20} aria-hidden="true" /></span>
+                {/snippet}
+              </RecordRow>
             {/each}
           </div>
         {/if}
@@ -201,7 +205,7 @@
   </section>
 
   {#if loaded}
-    <section class="owner-form-panel">
+    <section class="owner-form-panel location-editor" aria-label="Создание филиала">
       <ThemeScope>
       <EntityEditor title="Новый филиал" description="Укажите название и часовой пояс."
         className="owner-form" busy={saving} disabled={loading}
@@ -244,3 +248,42 @@
     </section>
   {/if}
 </div>
+
+<style>
+  .location-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 16px;
+    min-width: 0;
+  }
+  .location-list, .location-editor {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .location-directory {
+    display: flex;
+    align-items: end;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin-bottom: 12px;
+    min-width: 0;
+  }
+  .location-directory .field { flex: 0 1 24rem; min-width: 0; }
+  .location-directory p { margin: 0; }
+  .location-pin {
+    display: grid;
+    place-items: center;
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--cookie-radius-control);
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+  }
+  @media (max-width: 480px) {
+    .location-directory .field { flex-basis: 100%; }
+  }
+</style>
