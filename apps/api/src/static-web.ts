@@ -33,6 +33,7 @@ function htmlResponse(reply: FastifyReply, html: Buffer): FastifyReply {
 export async function registerCompiledWeb(
   app: FastifyInstance,
   directory: string,
+  isPublishedBooking?: (publicationId: string) => Promise<boolean>,
 ): Promise<void> {
   const root = resolve(directory);
   // Early failure prevents an incorrectly built deployment reporting healthy.
@@ -80,11 +81,20 @@ export async function registerCompiledWeb(
     ) {
       return reply.callNotFound();
     }
-    // The reserved public booking family has no published resolver yet.
-    // Serve its isolated unavailable UI with the real HTTP status, not a
-    // successful SPA response. Do not reserve the separate owner /booking.
+    // Only the existing public catalog resolver may mark a link available.
+    // Keep the separate owner /booking route unchanged.
     if (path === "/book" || path.startsWith("/book/")) {
-      reply.code(404).header("X-Robots-Tag", "noindex, nofollow");
+      reply.header("X-Robots-Tag", "noindex, nofollow");
+      const publicationId = /^\/book\/([^/]+)$/.exec(path)?.[1];
+      try {
+        const available =
+          publicationId && isPublishedBooking
+            ? await isPublishedBooking(publicationId)
+            : false;
+        reply.code(available ? 200 : 404);
+      } catch {
+        reply.code(503);
+      }
     }
     return htmlResponse(reply, indexHtml);
   });

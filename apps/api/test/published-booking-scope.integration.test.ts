@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import { Pool, type PoolClient } from "pg";
 
@@ -12,6 +13,9 @@ import {
   readPublishedBookingScope,
 } from "../../../packages/booking-read-adapter/src/publication-scope.js";
 import { runMigrations } from "../../../packages/platform-db/src/migrations.js";
+import { createApp } from "../src/app.js";
+import { resolvePublicBookingCatalog } from "../src/public-booking-http.js";
+import { registerCompiledWeb } from "../src/static-web.js";
 
 test(
   "published booking scope isolates organizations, locations and grants",
@@ -173,6 +177,54 @@ test(
               },
             ],
           });
+        }
+        const unpublished = await seed();
+        const root = await mkdtemp(join(tmpdir(), "cookie-public-html-"));
+        const app = createApp(pool);
+        const disabled = createApp(pool);
+        try {
+          const html = "<!doctype html><html>Cookie</html>";
+          await writeFile(join(root, "index.html"), html);
+          await registerCompiledWeb(app, root, async (id) =>
+            Boolean(
+              await resolvePublicBookingCatalog(
+                true,
+                (work) => work(client),
+                id,
+              ),
+            ),
+          );
+          await registerCompiledWeb(disabled, root, async (id) =>
+            Boolean(
+              await resolvePublicBookingCatalog(
+                false,
+                (work) => work(client),
+                id,
+              ),
+            ),
+          );
+          const path = "/book/" + a.publicationId;
+          for (const [server, url, status] of [
+            [app, path, 200],
+            [disabled, path, 404],
+            [app, "/book/" + unpublished.publicationId, 404],
+            [app, "/book/" + randomUUID(), 404],
+            [app, "/booking", 200],
+          ] as const) {
+            const response = await server.inject({ method: "GET", url });
+            assert.equal(response.statusCode, status, url);
+            assert.equal(response.body, html);
+            assert.match(response.headers["content-type"] ?? "", /text\/html/);
+            assert.equal(response.headers["cache-control"], "no-store");
+            assert.equal(
+              response.headers["x-robots-tag"],
+              url === "/booking" ? undefined : "noindex, nofollow",
+            );
+          }
+        } finally {
+          await app.close();
+          await disabled.close();
+          await rm(root, { recursive: true, force: true });
         }
         const day = "2090-03-01";
         await client.query(
