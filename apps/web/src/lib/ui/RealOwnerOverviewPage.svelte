@@ -108,13 +108,17 @@
   {/snippet}
 </PageHeader>
 
-{#if loading && !overview}
-  <div class="card"><OwnerReadPlaceholder label="Загружаем данные организации…" /></div>
-{:else if error}
-  <div class="alert-error" role="alert"><p>{error}</p></div>
-{:else if overview}
-  <OwnerDayOverview {session} {reads} locations={overview.locations} bind:selectedId={selectedDayBranch} {onOpenCalendar}>
+<OwnerDayOverview {session} {reads} locations={overview?.locations ?? []}
+  overviewReady={overview !== null} bind:selectedId={selectedDayBranch} {onOpenCalendar}>
+  {#snippet overviewUnavailable()}
+    {#if loading}
+      <div class="card"><OwnerReadPlaceholder label="Загружаем данные организации…" /></div>
+    {:else if error}
+      <div class="alert-error" role="alert"><p>{error}</p></div>
+    {/if}
+  {/snippet}
     {#snippet supportingContent(supportLocations: readonly WorkspaceLocation[])}
+      {#if overview}
       <section class="overview-focus">
         <span class="overview-focus-kicker">Настройка салона</span>
         <h2>Подготовьте салон к записи</h2>
@@ -124,6 +128,11 @@
           <Button type="button" variant="outline" onclick={onOpenStaff}>Мастера</Button>
         </div>
       </section>
+      {/if}
+      {#await import("./PublicBookingLink.svelte") then publication}
+        <svelte:component this={publication.default} {session} />
+      {/await}
+      {#if overview}
     <section class="card">
       <div class="card-title">
         <div><span class="eyebrow">ОРГАНИЗАЦИЯ</span><h2>Филиалы</h2></div>
@@ -154,9 +163,9 @@
         <Button variant="outline" href={customerStagingPath()}>Открыть клиентский staging</Button>
       </section>
     {/if}
+      {/if}
     {/snippet}
-  </OwnerDayOverview>
-{/if}
+</OwnerDayOverview>
 
 <style>
   .overview-focus {
