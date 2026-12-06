@@ -22,7 +22,7 @@
 
 Перед включением `COOKIE_EMAIL_AUTH_MODE` задайте `COOKIE_AUTH_SECURITY_AUDIT_RETENTION_SECONDS` согласно утверждённой политике хранения. Значение по умолчанию намеренно отсутствует; без переменной API не запустится.
 
-`COOKIE_TELEGRAM_SELF_REGISTRATION_MODE` и `COOKIE_EMAIL_AUTH_MODE` выключены, если переменные отсутствуют. Для web-входа через Telegram дополнительно задайте:
+`COOKIE_TELEGRAM_SELF_REGISTRATION_MODE` и `COOKIE_EMAIL_AUTH_MODE` выключены, если переменные отсутствуют. Для выключения email auth удалите `COOKIE_EMAIL_AUTH_MODE` из окружения: `disabled` и пустая строка недопустимы и приводят к ошибке запуска. Без этой переменной email routes и встроенный Auth Mail worker не запускаются; настройки транспорта не требуются. Для web-входа через Telegram дополнительно задайте:
 
 | Variable | Purpose |
 |---|---|
@@ -52,12 +52,14 @@ Altare Email API принимает письма только с подтвер�
 
 ## Потоки тестирования
 
-1. `GET /v1/auth/methods` должен показывать только настроенные способы. Основной `/` в API mode открывает самостоятельный вход; `/demo` доступен только в отдельной dev/fixture сборке и отсутствует в staging runtime.
+1. `GET /v1/auth/methods` должен показывать только настроенные способы. Основной `/` в обычной compiled runtime сборке открывает самостоятельный вход; `/demo` доступен только в отдельной dev/fixture сборке и отсутствует в staging runtime.
 2. Через Telegram Mini App или web OIDC зарегистрируйте синтетический тестовый аккаунт. Email-поток: запросите письмо, откройте `/register#token=…`, задайте пароль длиной не менее 15 символов и войдите.
 3. Выберите «Я представляю бизнес» и создайте Organization с первой Location. Настройки сохраняются в PostgreSQL; bearer хранится только в памяти вкладки.
 4. Привяжите второй способ входа в разделе «Привязанные методы». Email linking требует подтверждения ссылки и пароля; Telegram linking требует новой OIDC/Mini App проверки. Затем выйдите и войдите каждым привязанным способом.
 5. Клиентский сценарий доступен только при `COOKIE_STAGING_PUBLICATION_MODE=enabled` и настроенном Identity provider. В кабинете появится ссылка на клиентскую test page для этой организации. Клиент явно подтверждает создание своей роли; сервер проверяет активное тестовое разрешение. Не вводите пользовательский tenant/identity ID как основание доступа.
 6. Password recovery доступен по ссылке из письма `/recover#token=…`; одноразовые доказательства истекают и не передаются в query string.
+
+Локальные критерии #309 (только синтетические данные, изолированная PostgreSQL и compiled Chromium, без внешней доставки): проверить доступность только настроенных методов, самостоятельную регистрацию и onboarding, linking одной Identity, logout/expiry и password recovery. Для recovery использовать локальный тестовый почтовый приёмник; запрос восстановления — HTTP 202, завершение — 204, вход с новым паролем — 200; Identity остаётся той же и не дублируется.
 
 Публикация и создание тестовых записей остаются отдельными server-side staging gates. Не включайте `COOKIE_STAGING_CUSTOMER_BOOKING_MODE` без проверки exact-head CI, PostgreSQL integration и соответствующих security gates. Обычная успешная регистрация не является доказательством готовности #203.
 
@@ -67,4 +69,4 @@ Altare Email API принимает письма только с подтвер�
 - В Altare должен быть отдельный staging DB; примените миграции однократно из проверенного operator environment до включения трафика.
 - Сверьте Altare deployment branch/commit и задайте health check `/health/ready`.
 - Подтвердите домен и Allowed URLs в BotFather; установите OIDC и mail secrets через настройки Altare.
-- Проверьте регистрацию, вход обоими методами, linking, logout, expiry и recovery на синтетическом аккаунте. Не включайте real customer PII, production, public pilot или payments.
+- Только на отдельно разрешённом закрытом стенде проверьте фактическую HTTPS-конфигурацию, callback/Allowed URLs, доставку в контролируемый тестовый ящик, регистрацию, вход обоими методами, linking, logout, expiry и recovery на синтетическом аккаунте. Не считать локальный почтовый приёмник доказательством доставки внешним провайдером. Не включайте real customer PII, production, public pilot или payments.
