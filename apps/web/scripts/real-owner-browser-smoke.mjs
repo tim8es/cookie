@@ -159,6 +159,24 @@ async function viewport(cdp, width, height) {
   });
 }
 
+async function checkAuthEntryWidth(cdp, screen) {
+  await checkWidth(cdp,screen);
+  await requireDom(cdp,screen+" fits usable viewport",`(()=>{
+    const root=document.documentElement;
+    const entry=document.querySelector('.identity-auth-page');
+    const card=entry?.querySelector('.identity-auth-card');
+    if(!entry||!card||root.scrollWidth>root.clientWidth+1||
+      document.body.scrollWidth>root.clientWidth+1)return false;
+    const controls=[...card.querySelectorAll('button[data-slot=button],input[data-slot=input]')];
+    return controls.length>0&&[entry,card,...controls].every(node=>{
+      const rect=node.getBoundingClientRect();
+      return rect.left>=-1&&rect.right<=root.clientWidth+1&&
+        node.scrollWidth<=node.clientWidth+1;
+    });
+  })()`);
+  await checkLabeledControls(cdp,screen);
+}
+
 // Evidence only: never compare synthetic rows to a reference with different
 // data or claim visual approval. Capture only checked, synthetic real states.
 const visualDir = resolve("apps/web/artifacts/real-runtime-visual");
@@ -706,8 +724,7 @@ async function main() {
     assert.equal(responses.filter(deferredOwnerRoute).length,0,"Owner page loaded before verification");
     for (const [width, height] of [[320,568],[375,812],[1280,800]]) {
       await viewport(cdp,width,height);
-      await checkWidth(cdp,"self-service role selection "+width+"px");
-      await checkLabeledControls(cdp,"self-service role selection "+width+"px");
+      await checkAuthEntryWidth(cdp,"B-01 role selection "+width+"px");
     }
     await viewport(cdp,375,812);
 
@@ -724,8 +741,18 @@ async function main() {
     await requireDom(cdp, "business signup role", "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Я представляю бизнес')");
     await button(cdp, "Я представляю бизнес");
     await requireDom(cdp,"login heading focused","document.activeElement?.id==='identity-auth-title' && document.activeElement.textContent==='Вход в kuki'");
+    for (const [width,height] of [[320,568],[375,812],[1280,800]]) {
+      await viewport(cdp,width,height);
+      await checkAuthEntryWidth(cdp,"B-01 login "+width+"px");
+    }
+    await viewport(cdp,375,812);
     await button(cdp, "Создать учётную запись");
     await requireDom(cdp,"registration heading focused","document.activeElement?.id==='identity-auth-title' && document.activeElement.textContent==='Создать учётную запись'");
+    for (const [width,height] of [[320,568],[375,812],[1280,800]]) {
+      await viewport(cdp,width,height);
+      await checkAuthEntryWidth(cdp,"B-01 registration "+width+"px");
+    }
+    await viewport(cdp,375,812);
     await requireDom(cdp, "single Telegram registration action", "[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Зарегистрироваться через Telegram').length===1");
     await evaluate(cdp, "window.__cookieOrganizationLookupCount=0;const nativeFetch=window.fetch.bind(window);window.fetch=(input,init)=>{const path=new URL(String(input),window.location.href).pathname;if(path==='/v1/auth/identity/organizations'&&window.__cookieOrganizationLookupCount++===0)return Promise.resolve(new Response(null,{status:503}));return nativeFetch(input,init);};");
     await button(cdp, "Зарегистрироваться через Telegram");
