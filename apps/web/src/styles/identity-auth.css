@@ -307,3 +307,91 @@
 @media (max-width: 360px) {
   .identity-auth-entry .identity-auth-card { padding: 16px; }
 }
+
+/* RC9.4 authTitle / form / field / formlinks: login and registration only. */
+.identity-auth-entry .identity-auth-form-title p {
+  margin-top: 8px;
+}
+
+.identity-auth-entry .identity-auth-fields {
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 15px;
+}
+
+.identity-auth-entry .identity-auth-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+.identity-auth-entry .identity-auth-field label[data-slot=label] {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.identity-auth-entry .identity-auth-field input[data-slot=input] {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  font-size: 15px;
+}
+
+.identity-auth-entry .identity-auth-fields button[data-slot=button],
+.identity-auth-entry .identity-auth-provider-action[data-slot=button] {
+  min-width: 0;
+  min-height: 48px;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.identity-auth-entry .identity-auth-formlinks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+}
+
+.identity-auth-entry .identity-auth-formlinks button[data-slot=button],
+.identity-auth-entry .identity-auth-back-action[data-slot=button] {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  height: auto;
+  padding-inline: 6px;
+  color: var(--cookie-brand);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.identity-auth-entry .identity-auth-back-action[data-slot=button] {
+  justify-self: start;
+}
+
+.identity-auth-entry .identity-auth-separator {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.identity-auth-entry .identity-auth-separator::before,
+.identity-auth-entry .identity-auth-separator::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--cookie-border);
+}
+
+@media (max-width: 700px) {
+  .identity-auth-entry .identity-auth-formlinks { gap: 4px; }
+}
