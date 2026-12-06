@@ -2593,15 +2593,27 @@ async function main() {
       "(()=>{const root="+ownerEditRoot+";return [...root.querySelectorAll('button')].some(b=>b.textContent.trim()==='Отменить запись'&&!b.disabled)})()");
     assert.equal(ownerDetailGets,cancelDetailStart+1,"Explicit reopening must issue exactly one fresh GET");
     console.log("PASS owner Calendar owner-only time move: lost real response, synthetic 409/404 retained uncertainty, explicit same-key recovery, unchanged price and booking scope, one audit/receipt/outbox.");
-    await evaluate(cdp,"(()=>{const root="+ownerEditRoot+";[...root.querySelectorAll('button')].find(b=>b.textContent.trim()==='Отменить запись').click();})()");
-    await requireDom(cdp,"owner cancellation needs explicit second click",
-      "(()=>{const root="+ownerEditRoot+";return root?.innerText.includes('Отменить подтверждённую запись для клиента?')&&[...root.querySelectorAll('button')].some(b=>b.textContent.trim()==='Подтвердить отмену'&&!b.disabled)})()");
-    await captureRealVisual(cdp,"B-05-cancel-confirmation");
     const ownerCancelUrl="/v1/organizations/"+owner.tenantId+"/owner-calendar/"+bookingId+"/cancel";
     let ownerCancellationRequests=0;
     cdp.onEvent("Network.requestWillBeSent",({request})=>{
       if(request.url.startsWith(origin)&&request.method==="POST"&&new URL(request.url).pathname===ownerCancelUrl)ownerCancellationRequests++;
     });
+    await evaluate(cdp,"window.__cancelSheet=document.querySelector('dialog[open]')");
+    await evaluate(cdp,"(()=>{const root="+ownerEditRoot+";[...root.querySelectorAll('button')].find(b=>b.textContent.trim()==='Отменить запись').click();})()");
+    await requireDom(cdp,"owner cancellation needs explicit second click",
+      "(()=>{const root="+ownerEditRoot+";return root?.innerText.includes('Отменить подтверждённую запись для клиента?')&&[...root.querySelectorAll('button')].some(b=>b.textContent.trim()==='Подтвердить отмену'&&!b.disabled)})()");
+    await requireDom(cdp,"B-05 compact confirmation and heading focus",
+      "document.querySelectorAll('dialog[open]').length===1 && window.__cancelSheet===document.querySelector('dialog.cancel-confirmation[open]') && !!window.__cancelSheet.querySelector('.owner-cancel-confirmation') && !window.__cancelSheet.querySelector('.owner-visit-fields') && document.activeElement===window.__cancelSheet.querySelector('[data-visit-shell-title]')");
+    await button(cdp,"Оставить запись");
+    await requireDom(cdp,"B-05 leave restores card and cancel focus",
+      "window.__cancelSheet===document.querySelector('dialog[open]') && !!window.__cancelSheet.querySelector('.owner-visit-fields') && !window.__cancelSheet.classList.contains('cancel-confirmation') && document.activeElement===window.__cancelSheet.querySelector('[data-owner-visit-cancel-trigger]')");
+    assert.equal(ownerDetailGets,cancelDetailStart+1,"Leave must not reload detail");
+    await button(cdp,"Отменить запись");
+    await requireDom(cdp,"B-05 same sheet reopened",
+      "window.__cancelSheet===document.querySelector('dialog.cancel-confirmation[open]') && document.activeElement===window.__cancelSheet.querySelector('[data-visit-shell-title]')");
+    assert.equal(ownerCancellationRequests,0,"Preview and leave must not cancel");
+    await evaluate(cdp,"delete window.__cancelSheet");
+    await captureRealVisual(cdp,"B-05-cancel-confirmation");
     await evaluate(cdp,"(()=>{const send=window.fetch.bind(window);let lost=false;window.__kukiOwnerCancelKeys=[];window.__kukiOwnerCancelBodies=[];window.__kukiOwnerCancelSynthetic=[];window.__kukiOwnerCancelNextStatus=null;window.fetch=async(input,init)=>{if(init?.method==='POST'&&String(input).split('?')[0].endsWith("+JSON.stringify(ownerCancelUrl)+")){window.__kukiOwnerCancelKeys.push(new Headers(init.headers).get('idempotency-key'));window.__kukiOwnerCancelBodies.push(init.body);const status=window.__kukiOwnerCancelNextStatus;if(status!==null){window.__kukiOwnerCancelNextStatus=null;window.__kukiOwnerCancelSynthetic.push(status);return Response.json({error:'synthetic rejected cancellation retry'},{status});}const reply=await send(input,init);if(!lost&&reply.status===200){lost=true;throw new Error('synthetic lost owner cancellation response');}return reply;}return send(input,init);};})()");
     await evaluate(cdp,"(()=>{const root="+ownerEditRoot+";[...root.querySelectorAll('button')].find(b=>b.textContent.trim()==='Подтвердить отмену').click();})()");
     await requireDom(cdp,"owner unknown commit is not shown as success",
@@ -2612,6 +2624,8 @@ async function main() {
     );
     assert.deepEqual(ownerCommitted.rows,[{status:"CancelledByBusiness",price:"125050"}]);
     assert.equal(ownerCancellationRequests,1,"Unknown owner result may not spontaneously retry");
+    await requireDom(cdp,"B-05 unknown retains compact recovery, no leave",
+      "!!document.querySelector('dialog.cancel-confirmation[open] .owner-cancel-confirmation [role=alert]') && ![...document.querySelectorAll('dialog[open] button')].some(b=>b.textContent.trim()==='Оставить запись') && document.querySelector('dialog[open] [data-visit-shell-close]')?.disabled===true");
     await requireDom(cdp,"unknown cancellation retains calendar navigation lock","document.querySelector('.owner-calendar select')?.disabled && document.querySelector('.owner-calendar input[type=date]')?.disabled && [...document.querySelectorAll('.owner-calendar .calendar-move button,.owner-calendar .segmented button')].every(b=>b.disabled)");
     await assertUnknownSheetLocked("Повторить исходную отмену","__kukiOwnerCancelKeys");
     await assertOwnerNavigationLocked();

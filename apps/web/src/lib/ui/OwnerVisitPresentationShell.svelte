@@ -105,11 +105,11 @@
   let {
     open, busy, unknown, revoked, onRequestClose, getReturnFocus, getFallbackFocus,
     title = "Карточка записи", screen = "detail", children,
-  }: VisitShellControl & { title?: string; screen?: "detail" | "reschedule"; children: Snippet } = $props();
+  }: VisitShellControl & { title?: string; screen?: "detail" | "reschedule" | "cancel"; children: Snippet } = $props();
   const titleId = $props.id();
 </script>
 
-<dialog class="owner-visit-shell" class:reschedule={screen === "reschedule"} aria-labelledby={titleId}
+<dialog class="owner-visit-shell" class:reschedule={screen === "reschedule"} class:cancel-confirmation={screen === "cancel"} aria-labelledby={titleId}
   use:controlledVisitDialog={{ open, busy, unknown, revoked, onRequestClose, getReturnFocus, getFallbackFocus }}>
   {#if open && !revoked}
     <header class="owner-visit-shell-header">
@@ -155,6 +155,14 @@
     }
     .owner-visit-shell-header { padding: 12px 16px; }
     .owner-visit-shell-body { padding: 0 16px calc(18px + env(safe-area-inset-bottom)); }
+  }
+  .owner-visit-shell.cancel-confirmation {
+    inset: 0; margin: auto; width: min(96%, 490px);
+    height: auto; max-height: 92dvh;
+    border-radius: var(--cookie-radius-surface);
+  }
+  @media (max-width: 700px) {
+    .owner-visit-shell.cancel-confirmation { width: calc(100% - 20px); }
   }
   .owner-visit-shell.reschedule {
     inset: 12px; margin: auto; width: min(1120px, calc(100vw - 24px));

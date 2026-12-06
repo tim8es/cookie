@@ -279,6 +279,21 @@
     cancelPending = { key: globalThis.crypto.randomUUID() };
     cancelUncertain = false;
     cancelMessage = "";
+    void tick().then(() => {
+      if (mounted && open && cancelPending && !disabled)
+        detailRoot.querySelector<HTMLElement>("[data-visit-shell-title]")?.focus();
+    });
+  }
+
+  function leaveCancellation(): void {
+    if (!cancelPending || cancelBusy || cancelUncertain || disabled) return;
+    cancelPending = null;
+    void tick().then(() => {
+      if (!mounted || !open || cancelPending || disabled) return;
+      const trigger = detailRoot.querySelector<HTMLButtonElement>("[data-owner-visit-cancel-trigger]");
+      if (trigger && !trigger.disabled) trigger.focus();
+      else detailRoot.querySelector<HTMLElement>(".owner-visit-heading")?.focus();
+    });
   }
 
   async function confirmCancellation(): Promise<void> {
@@ -345,8 +360,8 @@
   </Button>
   {/if}
   {#if presentationMounted}
-    <OwnerVisitPresentationShell {open} screen={moveOpen ? "reschedule" : "detail"}
-      title={moveOpen ? "Перенос записи" : "Карточка записи"} busy={cancelBusy || moveBusy}
+    <OwnerVisitPresentationShell {open} screen={moveOpen ? "reschedule" : cancelPending ? "cancel" : "detail"}
+      title={moveOpen ? "Перенос записи" : cancelPending ? "Отменить запись?" : "Карточка записи"} busy={cancelBusy || moveBusy}
       unknown={cancelUncertain || moveUncertain} revoked={disabled}
       onRequestClose={requestClose} getReturnFocus={getDetailTrigger} getFallbackFocus={getCalendarFocus}>
     {#if request}
@@ -354,6 +369,20 @@
     {:else if error}
       <p role="alert">{error}</p>
       <Button type="button" variant="outline" onclick={() => void load()} {disabled}>Повторить</Button>
+    {:else if detail && cancelPending}
+      <div class="owner-visit-card owner-cancel-confirmation" aria-label="Подтверждение отмены">
+        <p>{detail.serviceName} · {format(detail.startAt, detail.timeZone)}</p>
+        {#if cancelMessage}<p role={cancelUncertain ? "alert" : "status"}>{cancelMessage}</p>{/if}
+        {#if !cancelUncertain}
+          <p>Отменить подтверждённую запись для клиента? Это освободит время. Операция требует подтверждения сервера.</p>
+        {/if}
+        <Button type="button" variant="destructive" disabled={cancelBusy || disabled || mutationBlocked} onclick={() => void confirmCancellation()}>
+          {cancelUncertain ? "Повторить исходную отмену" : "Подтвердить отмену"}
+        </Button>
+        {#if !cancelUncertain}
+          <Button type="button" variant="outline" disabled={cancelBusy} onclick={leaveCancellation}>Оставить запись</Button>
+        {/if}
+      </div>
     {:else if detail}
       <div class="owner-visit-card" aria-label="Детали записи">
         {#if !moveOpen}
@@ -424,19 +453,9 @@
           <Button type="button" variant="default" disabled={disabled || cancelBusy || mutationBlocked} data-owner-visit-move-trigger="" onclick={startMove}>Перенести время</Button>
         {/if}
           <div class="owner-visit-destructive">
-        {#if cancelPending}
-          {#if !cancelUncertain}
-            <p>Отменить подтверждённую запись для клиента? Это освободит время. Операция требует подтверждения сервера.</p>
-          {/if}
-          <Button type="button" variant="destructive" disabled={cancelBusy || disabled || mutationBlocked} onclick={() => void confirmCancellation()}>
-            {cancelUncertain ? "Повторить исходную отмену" : "Подтвердить отмену"}
-          </Button>
-          {#if !cancelUncertain}
-            <Button type="button" variant="outline" disabled={cancelBusy} onclick={() => { cancelPending = null; }}>Оставить запись</Button>
-          {/if}
-        {:else if !moveOpen && detail.status === "Confirmed" && cancelCutoff !== null &&
+        {#if !moveOpen && detail.status === "Confirmed" && cancelCutoff !== null &&
           Date.parse(detail.startAt) > Date.now() + cancelCutoff * 60000}
-          <Button type="button" variant="destructive" disabled={disabled || mutationBlocked} onclick={startCancellation}>Отменить запись</Button>
+          <Button type="button" variant="destructive" disabled={disabled || mutationBlocked} data-owner-visit-cancel-trigger="" onclick={startCancellation}>Отменить запись</Button>
         {/if}
           </div>
         </div>
@@ -454,6 +473,9 @@
 </div>
 
 <style>
+  .owner-cancel-confirmation { display: grid; gap: 12px; }
+  .owner-cancel-confirmation p { margin: 0; }
+  .owner-cancel-confirmation :global(button) { width: 100%; }
   .owner-reschedule-screen { display: grid; gap: 12px; min-width: 0; }
   .owner-reschedule-screen h3 { margin: 0; font-size: 20px; line-height: 1.3; }
   .owner-reschedule-screen h3:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
