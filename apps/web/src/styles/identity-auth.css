@@ -308,7 +308,7 @@
   .identity-auth-entry .identity-auth-card { padding: 16px; }
 }
 
-/* RC9.4 authTitle / form / field / formlinks: login and registration only. */
+/* RC9.4 authTitle / form / field / formlinks: anonymous identity forms only. */
 .identity-auth-entry .identity-auth-form-title p {
   margin-top: 8px;
 }
@@ -341,7 +341,8 @@
 }
 
 .identity-auth-entry .identity-auth-fields button[data-slot=button],
-.identity-auth-entry .identity-auth-provider-action[data-slot=button] {
+.identity-auth-entry .identity-auth-provider-action[data-slot=button],
+.identity-auth-entry .identity-auth-confirmation-action[data-slot=button] {
   min-width: 0;
   min-height: 48px;
   height: auto;
