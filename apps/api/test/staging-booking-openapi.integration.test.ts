@@ -13,6 +13,7 @@ import {
   createStagingCustomerBookingWithPolicySnapshot,
 } from "../../../packages/domain-booking/src/create.js";
 import { cancelStagingCustomerBookingWithPolicySnapshot } from "../../../packages/domain-booking/src/cancel.js";
+import { rescheduleStagingCustomerBookingWithPolicySnapshot } from "../../../packages/domain-booking/src/reschedule.js";
 import { readBookingPolicySnapshot } from "../../../packages/domain-booking/src/policy-snapshot.js";
 import { resolveBookingPolicySnapshot } from "../../../packages/domain-tenancy/src/service-booking-policy.js";
 import { provisionStagingCustomer } from "../../../packages/domain-customers/src/staging-customer.js";
@@ -512,6 +513,28 @@ test(
         );
       }
       assert.deepEqual(await ledger(), beforeDenied);
+      const moveTo = date + "T13:00:00Z";
+      const move = (id: string, key = randomUUID()) =>
+        rescheduleStagingCustomerBookingWithPolicySnapshot(pool, {
+          actor,
+          bookingId: id,
+          idempotencyKey: key,
+          newStartAt: moveTo,
+        });
+      await assert.rejects(move(legacy.bookingId), {
+        code: "RESCHEDULE_POLICY_DENIED",
+      });
+      const policyMoveKey = randomUUID();
+      const policyMove = await move(noRule.bookingId, policyMoveKey);
+      assert.equal(policyMove.bookingId, noRule.bookingId);
+      assert.equal(policyMove.previousStartAt, date + "T15:30:00.000Z");
+      assert.equal(policyMove.startAt, new Date(moveTo).toISOString());
+      assert.deepEqual(await move(noRule.bookingId, policyMoveKey), policyMove);
+      assert.deepEqual(await readSnapshot(noRule.bookingId), {
+        kind: "snapshot",
+        snapshot: { cancelCutoffMinutes: null, rescheduleCutoffMinutes: 0 },
+      });
+
       assert.deepEqual(await readSnapshot(optedIn.bookingId), {
         kind: "snapshot",
         snapshot: { cancelCutoffMinutes: 0, rescheduleCutoffMinutes: 90 },

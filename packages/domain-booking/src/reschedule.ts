@@ -20,6 +20,10 @@ import {
   AuthorizationDeniedError,
 } from "../../platform-identity/src/index.js";
 import { readStagingCustomerContext } from "../../domain-customers/src/index.js";
+import {
+  evaluateBookingPolicyDeadline,
+  readBookingPolicySnapshot,
+} from "./policy-snapshot.js";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -525,11 +529,21 @@ export async function rescheduleStagingCustomerBooking(
   );
 }
 
+/** Explicit internal opt-in; no HTTP adapter selects this mode yet. */
+export async function rescheduleStagingCustomerBookingWithPolicySnapshot(
+  pool: Pool,
+  input: InternalRescheduleBooking,
+): Promise<RescheduledBookingReceipt> {
+  if (!input?.actor?.opaqueSessionAuthority)
+    throw new AuthorizationDeniedError();
+  return rescheduleBooking(pool, input, undefined, "snapshot");
+}
+
 async function rescheduleBooking(
   pool: Pool,
   input: InternalRescheduleBooking,
-  assertMayReschedule: AssertBookingMayReschedule,
-  cutoffMinutes?: number,
+  assertMayReschedule: AssertBookingMayReschedule | undefined,
+  cutoffMinutes?: number | "snapshot",
   stagingScope: "customer" | "owner" = "customer",
   ownerLocationId?: string,
 ): Promise<RescheduledBookingReceipt> {
@@ -652,18 +666,46 @@ async function rescheduleBooking(
       const oldStartAt = booking.start_at.toISOString();
       if (newStartAt === oldStartAt) fail("RESCHEDULE_NOT_AVAILABLE");
 
+      let effectiveCutoff =
+        typeof cutoffMinutes === "number" ? cutoffMinutes : undefined;
       try {
-        await assertMayReschedule(client, {
-          tenantId,
-          bookingId: booking.id,
-          staffId: booking.staff_id,
-          locationId: booking.location_id,
-          serviceId: booking.service_id,
-          customerId: booking.customer_id,
-          oldStartAt,
-          oldEndAt: booking.end_at.toISOString(),
-          newStartAt,
-        });
+        if (cutoffMinutes === "snapshot") {
+          const policy = await readBookingPolicySnapshot(
+            client,
+            tenantId,
+            booking.id,
+          );
+          const clock = await client.query<{ now: Date }>(
+            "SELECT clock_timestamp() AS now",
+          );
+          const now = clock.rows[0]?.now;
+          if (
+            !now ||
+            policy.kind !== "snapshot" ||
+            policy.snapshot.rescheduleCutoffMinutes === null ||
+            evaluateBookingPolicyDeadline(
+              policy,
+              "reschedule",
+              now,
+              booking.start_at,
+            ).kind !== "within-deadline"
+          )
+            fail("RESCHEDULE_POLICY_DENIED");
+          effectiveCutoff = policy.snapshot.rescheduleCutoffMinutes;
+        } else {
+          if (!assertMayReschedule) fail("RESCHEDULE_POLICY_DENIED");
+          await assertMayReschedule(client, {
+            tenantId,
+            bookingId: booking.id,
+            staffId: booking.staff_id,
+            locationId: booking.location_id,
+            serviceId: booking.service_id,
+            customerId: booking.customer_id,
+            oldStartAt,
+            oldEndAt: booking.end_at.toISOString(),
+            newStartAt,
+          });
+        }
       } catch {
         // Do not leak internal policy diagnostics into a future API.
         throw new RescheduleBookingFailure("RESCHEDULE_POLICY_DENIED");
@@ -682,7 +724,7 @@ async function rescheduleBooking(
          WHERE tenant_id=$1::uuid AND id=$2::uuid AND status='Confirmed'
            AND ($6::int IS NULL OR (
              start_at > clock_timestamp() + $6::int * interval '1 minute'
-             AND $3::timestamptz > clock_timestamp() + $6::int * interval '1 minute'
+             AND $3::timestamptz > clock_timestamp() + (CASE WHEN $7::boolean THEN 0 ELSE $6::int END) * interval '1 minute'
            ))`,
         [
           tenantId,
@@ -690,7 +732,8 @@ async function rescheduleBooking(
           slot.startAt,
           slot.endAt,
           slot.occupiedUntil,
-          cutoffMinutes ?? null,
+          effectiveCutoff ?? null,
+          cutoffMinutes === "snapshot",
         ],
       );
       if (updated.rowCount !== 1)
