@@ -87,7 +87,10 @@ test(
           .map(([key, value]) => key + "=" + value)
           .join("\n");
         const key = createHmac("sha256", "WebAppData").update(bot).digest();
-        fields.set("hash", createHmac("sha256", key).update(check).digest("hex"));
+        fields.set(
+          "hash",
+          createHmac("sha256", key).update(check).digest("hex"),
+        );
         return fields.toString();
       };
       const identityId = randomUUID();
@@ -351,7 +354,13 @@ test(
         "deadline-passed",
       );
       const cancel = (token: string, id: string, status: number) =>
-        request("POST", "/staging-customer-cancellation/" + id, token, status, {});
+        request(
+          "POST",
+          "/staging-customer-cancellation/" + id,
+          token,
+          status,
+          {},
+        );
       assert.deepEqual(await cancel(tokenB, b.bookingId, 409), {
         error: "CANCELLATION_POLICY_DENIED",
       });
