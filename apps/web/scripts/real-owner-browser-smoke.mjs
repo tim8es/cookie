@@ -1157,6 +1157,10 @@ async function main() {
       await viewport(cdp,width,height);
       await checkWidth(cdp,"RC9.4 location directory "+width+"px");
       await checkLabeledControls(cdp,"RC9.4 location directory "+width+"px");
+      if(width<=680) await requireDom(cdp,"B-09 fits usable viewport "+width,`(()=>{
+        const root=document.documentElement;
+        return root.scrollWidth<=root.clientWidth+1&&document.body.scrollWidth<=root.clientWidth+1;
+      })()`);
       const layout=await evaluate(cdp,`(()=>{
         const list=document.querySelector(".location-list");
         const editor=document.querySelector(".location-editor");
