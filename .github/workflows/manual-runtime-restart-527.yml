@@ -1,0 +1,622 @@
+name: Manual F1 persistent runtime restart - 527
+
+on:
+  push:
+    branches: [test/f1-527-persistent-launcher-20261206]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manual-runtime-restart-527
+  cancel-in-progress: false
+
+jobs:
+  runtime-restart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      CI: "true"
+      EXPECTED_SHA: 780cb4668a17c29633ea913018fb1458dfe3e858
+
+    steps:
+      - name: Checkout exact reviewed head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 780cb4668a17c29633ea913018fb1458dfe3e858
+          persist-credentials: false
+          clean: true
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.24.0
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "26"
+
+      - name: Verify clean environment
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test -z "$(git status --porcelain)"
+          test ! -e .tmp/manual-staging
+          test ! -d node_modules
+          test ! -d dist
+          test ! -d apps/web/dist
+
+          node --version
+          pnpm --version
+          docker info >/dev/null
+          docker compose version
+
+          chrome="$(command -v google-chrome \
+            || command -v chromium \
+            || command -v chromium-browser)"
+
+          test -x "$chrome"
+          "$chrome" --version
+
+          echo "CHROME_REAL=$chrome" >> "$GITHUB_ENV"
+
+      - name: Cold install and runtime build
+        timeout-minutes: 8
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:runtime
+
+      - name: Prepare temporary headless adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p .tmp
+
+          cat > "$RUNNER_TEMP/kuki-chrome-headless" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec "$CHROME_REAL" \
+            --headless=new \
+            --no-sandbox \
+            --disable-dev-shm-usage \
+            --disable-background-networking \
+            '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1' \
+            "$@"
+          SH
+
+          chmod 700 "$RUNNER_TEMP/kuki-chrome-headless"
+
+          echo "COOKIE_BROWSER_BINARY=$RUNNER_TEMP/kuki-chrome-headless" \
+            >> "$GITHUB_ENV"
+
+      - name: Start, create one booking, restart and compare
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          unset COOKIE_MANUAL_CANCEL_CUTOFF_MINUTES
+
+          cat > .tmp/runtime-restart-527.mjs <<'JS'
+          import assert from "node:assert/strict";
+          import { spawn, execFileSync } from "node:child_process";
+          import { createHmac, randomUUID } from "node:crypto";
+          import { readFileSync, existsSync } from "node:fs";
+          import { setTimeout as sleep } from "node:timers/promises";
+          import { Pool } from "pg";
+
+          import {
+            authenticateTelegramOwner,
+            authenticateTelegramCustomer,
+            revokeTelegramOwnerSession,
+          } from "../apps/web/src/lib/owner-auth.ts";
+
+          import {
+            readRealLocations,
+          } from "../apps/web/src/lib/locations-api.ts";
+
+          import {
+            seedDemoCatalog,
+          } from "../scripts/local-demo-seed.mjs";
+
+          import {
+            localDemoFetch,
+          } from "../scripts/local-staging-mode.mjs";
+
+          import {
+            readCustomerOffers,
+            readCustomerSlots,
+          } from "../apps/web/src/lib/staging-customer-offers-api.ts";
+
+          import {
+            customerBookingAttempt,
+          } from "../apps/web/src/lib/staging-customer-booking-api.ts";
+
+          import {
+            readOwnBookings,
+          } from "../apps/web/src/lib/staging-customer-history-api.ts";
+
+          const statePath = ".tmp/manual-staging/state.json";
+          let active = null;
+          let phase = "initialization";
+
+          function state() {
+            const value = JSON.parse(
+              readFileSync(statePath, "utf8")
+            );
+
+            assert.ok(
+              /^cookie-manual-[0-9a-f]{12}$/.test(value.project)
+            );
+
+            return value;
+          }
+
+          function signedProof(s, role) {
+            const fields = {
+              auth_date: String(Math.floor(Date.now() / 1000)),
+              query_id: randomUUID(),
+              user: JSON.stringify({
+                id: role === "client"
+                  ? s.userId + 1000000000
+                  : s.userId,
+                first_name: "Synthetic",
+              }),
+            };
+
+            const check = Object.entries(fields)
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([k, v]) => k + "=" + v)
+              .join("\n");
+
+            const key = createHmac("sha256", "WebAppData")
+              .update(s.botToken)
+              .digest();
+
+            const hash = createHmac("sha256", key)
+              .update(check)
+              .digest("hex");
+
+            return new URLSearchParams({
+              ...fields,
+              hash,
+            }).toString();
+          }
+
+          async function start() {
+            // The documented compiled interactive entrypoint.
+            // No verify/verify-demo or disposable mode.
+            const child = spawn(
+              process.execPath,
+              ["scripts/local-staging.mjs"],
+              {
+                env: process.env,
+                stdio: ["pipe", "pipe", "pipe"],
+              },
+            );
+
+            active = {
+              child,
+              output: "",
+              ended: false,
+              code: null,
+            };
+
+            const instance = active;
+
+            child.stdout.on("data", chunk => {
+              instance.output += chunk.toString();
+            });
+
+            child.stderr.on("data", chunk => {
+              instance.output += chunk.toString();
+            });
+
+            child.once("error", () => {
+              instance.ended = true;
+              instance.code = 1;
+            });
+
+            child.once("close", code => {
+              instance.ended = true;
+              instance.code = code;
+            });
+
+            // Keep stdin open while HTTP checks are running.
+            const deadline = Date.now() + 120_000;
+
+            while (Date.now() < deadline) {
+              assert.ok(!instance.ended, "Launcher exited");
+
+              const match = instance.output.match(
+                /Real kuki: (http:\/\/127\.0\.0\.1:\d+)/
+              );
+
+              if (match) {
+                return match[1];
+              }
+
+              await sleep(250);
+            }
+
+            throw new Error("Launcher startup timeout");
+          }
+
+          async function stop() {
+            if (!active) return;
+
+            const instance = active;
+            instance.child.stdin.end();
+
+            const deadline = Date.now() + 20_000;
+
+            while (!instance.ended && Date.now() < deadline) {
+              await sleep(100);
+            }
+
+            if (!instance.ended) {
+              instance.child.kill("SIGTERM");
+              throw new Error("Launcher shutdown timeout");
+            }
+
+            assert.equal(
+              instance.code,
+              0,
+              "Launcher shutdown failed",
+            );
+
+            active = null;
+          }
+
+          async function health(origin) {
+            for (const path of ["/health/live", "/health/ready"]) {
+              const response = await fetch(origin + path, {
+                signal: AbortSignal.timeout(5000),
+                redirect: "error",
+              });
+
+              assert.equal(response.status, 200);
+              assert.equal(
+                (await response.json()).status,
+                expected,
+              );
+            }
+
+            console.log("HTTP health/live=200 health/ready=200");
+          }
+
+          async function snapshot(s) {
+            const pool = new Pool({
+              host: "127.0.0.1",
+              port: s.dbPort,
+              database: "cookie_manual",
+              user: "cookie",
+              password: s.password,
+              max: 1,
+              connectionTimeoutMillis: 5000,
+            });
+
+            try {
+              const result = await pool.query(`
+                SELECT
+                  id::text,
+                  tenant_id::text,
+                  status,
+                  staff_id::text,
+                  service_id::text,
+                  location_id::text,
+                  price_kopecks_snapshot::text AS price
+                FROM cookie_booking.bookings
+                ORDER BY id
+              `);
+
+              return result.rows;
+            } finally {
+              await pool.end();
+            }
+          }
+
+          async function customerHistory(origin, s) {
+            const fetcher = localDemoFetch(origin);
+
+            const session = await authenticateTelegramCustomer(
+              signedProof(s, "client"),
+              fetcher,
+            );
+
+            try {
+              return await readOwnBookings(session, fetcher);
+            } finally {
+              await revokeTelegramOwnerSession(session, fetcher);
+            }
+          }
+
+          try {
+            phase = "cold persistent launcher startup";
+
+            assert.ok(!existsSync(statePath));
+
+            const origin1 = await start();
+            const state1 = state();
+
+            await health(origin1);
+
+            assert.deepEqual(await snapshot(state1), []);
+
+            phase = "seed catalog through authorized HTTP";
+
+            const fetcher1 = localDemoFetch(origin1);
+
+            const owner = await authenticateTelegramOwner(
+              signedProof(state1, "owner"),
+              fetcher1,
+            );
+
+            let workspace;
+
+            try {
+              const locations = await readRealLocations(
+                owner,
+                fetcher1,
+              );
+
+              assert.equal(locations.length, 1);
+
+              workspace = {
+                tenantId: owner.tenantId,
+                locationId: locations[0].id,
+              };
+            } finally {
+              await revokeTelegramOwnerSession(owner, fetcher1);
+            }
+
+            // Reuse the existing real catalog seed once.
+            // This does NOT start the disposable demo launcher.
+            const example = await seedDemoCatalog(
+              origin1,
+              signedProof(state1, "owner"),
+              workspace,
+            );
+
+            phase = "create one real synthetic booking";
+
+            const customer = await authenticateTelegramCustomer(
+              signedProof(state1, "client"),
+              fetcher1,
+            );
+
+            let receipt;
+
+            try {
+              assert.equal(
+                customer.tenantId,
+                workspace.tenantId,
+              );
+
+              const offers = await readCustomerOffers(
+                customer,
+                fetcher1,
+              );
+
+              const offer = offers.find(item =>
+                item.serviceId === example.serviceId &&
+                item.staffId === example.staffId &&
+                item.locationId === example.locationId
+              );
+
+              assert.ok(offer);
+
+              const available = await readCustomerSlots(
+                customer,
+                offer,
+                example.date,
+                fetcher1,
+              );
+
+              assert.ok(available.slots.length > 0);
+
+              const attempt = customerBookingAttempt(
+                customer,
+                randomUUID(),
+                fetcher1,
+              );
+
+              const result = await attempt.submit({
+                offer,
+                localDate: example.date,
+                startAt: available.slots[0].startAt,
+              });
+
+              assert.equal(result.phase, "confirmed");
+
+              receipt = result.receipt;
+              assert.equal(receipt.status, "Confirmed");
+              assert.equal(receipt.priceKopecks, example.price);
+            } finally {
+              await revokeTelegramOwnerSession(
+                customer,
+                fetcher1,
+              );
+            }
+
+            phase = "pre-restart evidence";
+
+            const before = await snapshot(state1);
+
+            assert.equal(before.length, 1);
+            assert.deepEqual(before[0], {
+              id: receipt.bookingId,
+              tenant_id: workspace.tenantId,
+              status: "Confirmed",
+              staff_id: example.staffId,
+              service_id: example.serviceId,
+              location_id: example.locationId,
+              price: example.price,
+            });
+
+            const historyBefore = await customerHistory(
+              origin1,
+              state1,
+            );
+
+            assert.equal(historyBefore.bookings.length, 1);
+            assert.equal(
+              historyBefore.bookings[0].bookingId,
+              receipt.bookingId,
+            );
+
+            console.log("Before restart:", JSON.stringify(before));
+
+            phase = "stop API, browser and PostgreSQL";
+
+            await stop();
+
+            execFileSync(
+              process.execPath,
+              ["scripts/local-staging.mjs", "stop"],
+              { stdio: "ignore", timeout: 60_000 },
+            );
+
+            phase = "restart same persistent launcher";
+
+            const origin2 = await start();
+            const state2 = state();
+
+            // Ensure this is the same persistent QA state.
+            assert.equal(state2.project, state1.project);
+            assert.equal(state2.dbPort, state1.dbPort);
+            assert.equal(state2.identityId, state1.identityId);
+            assert.equal(state2.setupKey, state1.setupKey);
+
+            await health(origin2);
+
+            phase = "post-restart persistence evidence";
+
+            const after = await snapshot(state2);
+
+            assert.deepEqual(after, before);
+
+            const historyAfter = await customerHistory(
+              origin2,
+              state2,
+            );
+
+            assert.deepEqual(historyAfter, historyBefore);
+
+            console.log("After restart:", JSON.stringify(after));
+
+            phase = "final graceful shutdown";
+
+            await stop();
+
+            console.log(
+              "PASS: persistent launcher cold start, " +
+              "HTTP health, confirmed booking, " +
+              "PostgreSQL restart and unchanged customer history"
+            );
+          } catch {
+            // Do not log credentials, proofs, state.json
+            // or complete error objects.
+            console.error("FAIL during: " + phase);
+            process.exitCode = 1;
+          } finally {
+            if (active && !active.ended) {
+              active.child.stdin.end();
+              active.child.kill("SIGTERM");
+
+              const deadline = Date.now() + 15_000;
+
+              while (!active.ended && Date.now() < deadline) {
+                await sleep(100);
+              }
+
+              if (!active.ended) {
+                active.child.kill("SIGKILL");
+                process.exitCode = 1;
+              }
+            }
+          }
+          JS
+
+          node --import tsx .tmp/runtime-restart-527.mjs
+
+      - name: Cleanup only this runner's PostgreSQL project
+        if: ${{ always() }}
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          node --input-type=module <<'JS'
+          import { existsSync, readFileSync, rmSync } from "node:fs";
+          import { spawnSync } from "node:child_process";
+
+          const path = ".tmp/manual-staging/state.json";
+
+          if (existsSync(path)) {
+            const s = JSON.parse(readFileSync(path, "utf8"));
+
+            if (
+              !/^cookie-manual-[0-9a-f]{12}$/.test(s.project) ||
+              !/^[0-9a-f]{64}$/.test(s.password) ||
+              !Number.isInteger(s.dbPort) ||
+              s.dbPort < 1024 ||
+              s.dbPort > 65535
+            ) {
+              throw new Error("Refusing unsafe cleanup");
+            }
+
+            const result = spawnSync("docker", [
+              "compose",
+              "-p", s.project,
+              "-f", "docker-compose.manual.yml",
+              "down", "--volumes", "--remove-orphans",
+            ], {
+              env: {
+                ...process.env,
+                COOKIE_MANUAL_DB_PORT: String(s.dbPort),
+                COOKIE_MANUAL_DB_PASSWORD: s.password,
+              },
+              stdio: "ignore",
+              timeout: 60_000,
+            });
+
+            if (result.error || result.status !== 0) {
+              throw new Error("Scoped Compose cleanup failed");
+            }
+
+            rmSync(".tmp/manual-staging", {
+              recursive: true,
+              force: true,
+            });
+          }
+
+          rmSync(".tmp/runtime-restart-527.mjs", { force: true });
+
+          if (process.env.RUNNER_TEMP) {
+            rmSync(
+              process.env.RUNNER_TEMP + "/kuki-chrome-headless",
+              { force: true },
+            );
+          }
+
+          console.log("Scoped temporary resources cleaned");
+          JS
+
+      - name: Report evidence scope
+        if: ${{ always() }}
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          {
+            echo "### Manual persistent runtime gate"
+            echo "Exact SHA: $EXPECTED_SHA"
+            echo "Result: $RESULT"
+            echo "Synthetic persistent QA only."
+            echo "No visual acceptance or production readiness."
+          } >> "$GITHUB_STEP_SUMMARY"
