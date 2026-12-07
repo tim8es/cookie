@@ -336,7 +336,7 @@ async function inspectB04SegmentCascade(cdp, width) {
   return {computed:values,rules};
 }
 
-async function captureRealVisual(cdp, key) {
+async function captureRealVisual(cdp, key, metricStorageKey) {
   assert.ok(Object.hasOwn(visualStates,key),"Unknown visual evidence state");
   const previous = await evaluate(cdp,"({width:innerWidth,height:innerHeight,x:scrollX,y:scrollY})");
   const priorPanelScroll = await evaluate(cdp,"document.querySelector('dialog[open]')?.scrollTop ?? 0");
@@ -384,7 +384,8 @@ async function captureRealVisual(cdp, key) {
             name:b.getAttribute("aria-label"),focus:document.activeElement===b,hit:b.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)),
             width:r.width,height:r.height,tabIndex:b.tabIndex,unique:document.querySelectorAll(".rhythm-metrics-toggle").length,
             targetMatches:g===document.querySelector(".calendar-day-metrics .rhythm-metrics-grid"),
-            noteVisible:document.querySelector(".calendar-day-metric-note").checkVisibility()};
+            noteVisible:document.querySelector(".calendar-day-metric-note").checkVisibility(),
+            preference:localStorage.getItem(${JSON.stringify(metricStorageKey)})};
         })()`);
         await evaluate(cdp,`(async()=>{window.scrollTo(0,0);document.querySelector(${JSON.stringify(selector)}).focus({preventScroll:true});
           await new Promise(r=>requestAnimationFrame(r));})()`);
@@ -401,6 +402,7 @@ async function captureRealVisual(cdp, key) {
           assert.ok(state.focus&&state.hit&&state.width>=44&&state.height>=44&&state.noteVisible&&state.targetMatches&&state.unique===1);
           assert.equal(state.name,expanded?"Скрыть показатели":"Показать показатели");
           assert.equal(state.display==="none",!expanded);
+          assert.equal(state.preference,expanded?"shown":"hidden","B-04 preference must persist the actual keyboard action");
           await measureB04Document(cdp,width);
           return state;
         };
@@ -776,6 +778,13 @@ async function captureRealVisual(cdp, key) {
 // enable booking writes or call a mock API; only the guarded loopback test DB.
 async function captureB04DayFixture(cdp,pool,owner){
   const tenant=owner.tenantId,location=owner.locationId;
+  const metricStorageKey="kuki:owner:calendar:metrics:"+tenant;
+  const storageSnapshot=()=>evaluate(cdp,`(()=>{
+    const read=s=>Object.fromEntries(Array.from({length:s.length},(_,i)=>s.key(i)).sort().map(k=>[k,s.getItem(k)]));
+    return {local:read(localStorage),session:read(sessionStorage)};
+  })()`);
+  const beforeStorage=await storageSnapshot();
+  assert.deepEqual(beforeStorage,{local:{},session:{}},"B-04 synthetic fixture starts without browser storage");
   const staff=new Map(["Анна К.","Мария В."].map(name=>[name,randomUUID()]));
   const rows=dayFixture.visits.map(v=>({...v,serviceId:randomUUID(),customerId:randomUUID(),bookingId:randomUUID()}));
   const previous=await evaluate(cdp,"({width:innerWidth,height:innerHeight})");
@@ -810,7 +819,9 @@ async function captureB04DayFixture(cdp,pool,owner){
     await requireDom(cdp,"B-04 exact persisted fixture read",`document.querySelector(".calendar-toolbar input[type=date]")?.value===${JSON.stringify(dayFixture.date)} &&
       document.querySelector(".day-visits-head span")?.textContent.trim()==="3" &&
       ${JSON.stringify(rows.map(row=>row.bookingId))}.every(id=>!!document.querySelector('.owner-calendar-group [data-booking-id="'+id+'"]'))`);
-    await captureRealVisual(cdp,"B-04-day-visits");
+    await captureRealVisual(cdp,"B-04-day-visits",metricStorageKey);
+    assert.deepEqual(await storageSnapshot(),{local:{[metricStorageKey]:"shown"},session:beforeStorage.session},
+      "B-04 keyboard actions may persist only their exact display preference");
     // Use the existing authorized detail route; exercise pointer, Enter and
     // Space on different persisted rows. No synthetic click handler or mutation.
     const detailGets=new Map(rows.map(row=>[row.bookingId,0]));
@@ -856,7 +867,16 @@ async function captureB04DayFixture(cdp,pool,owner){
       assert.equal(detailGets.get(id),before+1,"Closing B-04 details must not reload them");
     }
     console.log("PASS B-04 inspector pointer, Enter and Space open exact persisted visits");
+    assert.deepEqual(await storageSnapshot(),{local:{[metricStorageKey]:"shown"},session:beforeStorage.session},
+      "B-04 inspector actions must not add other browser storage");
   } finally {
+    // Restore only the preference written by this synthetic UI exercise.
+    // Never clear storage wholesale or exempt unrelated keys from auth checks.
+    await evaluate(cdp,`localStorage.removeItem(${JSON.stringify(metricStorageKey)})`);
+    const restoredStorage=await storageSnapshot();
+    assert.deepEqual(restoredStorage,beforeStorage,"B-04 must leave browser storage exactly as it found it");
+    console.log("B04_FIXTURE_STORAGE_RESTORED "+JSON.stringify({localCount:Object.keys(restoredStorage.local).length,
+      sessionCount:Object.keys(restoredStorage.session).length}));
     await runSqlTransaction(pool,async client=>{
       for(const row of rows){
         await client.query("DELETE FROM cookie_booking.bookings WHERE tenant_id=$1 AND id=$2",[tenant,row.bookingId]);
@@ -3846,6 +3866,6 @@ async function main() {
 
 // Avoid printing network bodies, env, tokens or browser DOM after failures.
 main().catch((error) => {
-  console.error("Real owner browser smoke failed: " + error.message);
+  console.error("Real owner browser smoke failed: " + (error.stack ?? error.message));
   process.exitCode = 1;
 });
