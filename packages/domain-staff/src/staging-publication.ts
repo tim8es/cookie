@@ -5,6 +5,7 @@ import {
   assertNewStagingSeat,
   lockLiveStagingGrant,
 } from "../../domain-entitlement/src/index.js";
+import { lockLocationForPublication } from "../../domain-tenancy/src/index.js";
 import { runSqlTransaction } from "../../platform-db/src/index.js";
 import {
   AuthorizationDeniedError,
@@ -118,9 +119,10 @@ export async function publishStaffForStaging(
       throw new StagingStaffPublicationConflict(
         service.status === "missing" ? "target-unavailable" : "stale-revision",
       );
-    const branch = await client.query(
-      "SELECT id FROM cookie_tenancy.locations WHERE tenant_id=$1::uuid AND id=$2::uuid AND time_zone IS NOT NULL FOR SHARE",
-      [tenantId, locationId],
+    const branch = await lockLocationForPublication(
+      client,
+      tenantId,
+      locationId,
     );
     const assignment = await client.query(
       "SELECT active FROM cookie_staff.location_assignments WHERE tenant_id=$1::uuid AND staff_id=$2::uuid AND location_id=$3::uuid FOR UPDATE",
@@ -131,7 +133,7 @@ export async function publishStaffForStaging(
       [tenantId, staffId, locationId, serviceId],
     );
     if (
-      branch.rowCount !== 1 ||
+      !branch ||
       assignment.rowCount !== 1 ||
       serviceAssignment.rowCount !== 1
     )

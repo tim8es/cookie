@@ -103,6 +103,19 @@ export async function listTenantLocations(
   return result.rows.map(record);
 }
 
+/** Caller owns the open transaction and authorization; retains the location share lock until completion. */
+export async function lockLocationForPublication(
+  client: PoolClient,
+  tenantId: string,
+  locationId: string,
+): Promise<boolean> {
+  const result = await client.query(
+    "SELECT id FROM cookie_tenancy.locations WHERE tenant_id=$1::uuid AND id=$2::uuid AND time_zone IS NOT NULL FOR SHARE",
+    [tenantId, locationId],
+  );
+  return result.rowCount === 1;
+}
+
 /**
  * Caller holds current AuthN/AuthZ locks on the same PoolClient/transaction.
  * Advisory lock per tenant serializes all owner-side location creates, so the

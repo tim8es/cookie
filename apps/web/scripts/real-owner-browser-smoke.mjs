@@ -482,6 +482,19 @@ async function captureRealVisual(cdp, key, metricStorageKey) {
             metricNote:metricNote?{bounds:box(metricNote),text:metricNote.textContent.trim()}:null,
             metricValues:[...metricStrip?.querySelectorAll(".rhythm-metric")??[]].map(n=>({value:n.querySelector("strong")?.textContent.trim(),label:n.querySelector("span")?.textContent.trim()})),
             eventList:eventList?box(eventList):null,
+            dayPanelHead:(()=>{
+              const head=calendarCard?.querySelector(".day-panel-head");
+              const toggle=calendarCard?.querySelector(".owner-timeline-toggle");
+              const meta=head?.querySelector("p");
+              const strip=calendarCard?.querySelector(".rhythm-date-strip");
+              return head&&toggle&&meta&&strip&&eventList?{
+                meta:box(meta),metaText:meta.textContent.trim(),metaVisible:meta.checkVisibility(),metaFits:meta.scrollWidth<=meta.clientWidth+1,
+                toggle:control(toggle),toggleCount:calendarCard.querySelectorAll(".owner-timeline-toggle").length,
+                expanded:toggle.getAttribute("aria-expanded"),headerDisplay:getComputedStyle(head).display,
+                gap:eventList.getBoundingClientRect().top-strip.getBoundingClientRect().bottom,
+                afterStrip:box(strip).bottom,firstList:box(eventList).top,
+              }:null;
+            })(),
             eventGroups:[...eventList?.querySelectorAll(".owner-calendar-group")??[]].map(group=>{
               const style=getComputedStyle(group),heading=group.querySelector("h3");
               return {bounds:box(group),heading:heading?.textContent.trim(),headingBounds:heading?box(heading):null,
@@ -604,6 +617,25 @@ async function captureRealVisual(cdp, key, metricStorageKey) {
           assert.ok(list.height<(width===320?551.125:500.734375),
             "B-04 flat mobile list must reduce height against exact #585 baseline");
         }
+        const head=composition.dayPanelHead;
+        assert.ok(head?.toggle.computed.transitionProperty==="color, background-color, border-color, box-shadow"&&
+          !head.toggle.animations.some(a=>!["color","background-color","border-color","border-top-color","border-right-color","border-bottom-color","border-left-color","box-shadow"].includes(a.property)),
+          "B-04 timeline toggle must not interpolate geometry when switching between mobile and desktop: "+JSON.stringify(head?.toggle));
+        assert.ok(head&&head.metaText==="Часовой пояс: "+dayFixture.timeZone+". Записей: "+dayFixture.visits.length+" (все статусы)."&&
+          head.metaVisible&&head.metaFits&&head.toggleCount===1&&head.toggle.enabled&&head.toggle.visible&&head.toggle.tabIndex===0&&head.toggle.wordsFit,
+          "B-04 panel-head must retain real metadata and the single native timeline disclosure: "+JSON.stringify(head));
+        if(width<=600){
+          const baseline=width===320?117.5:122.375;
+          assert.ok(head.headerDisplay==="block"&&head.expanded==="false"&&head.toggle.name==="Показать сетку"&&
+            head.toggle.bounds.width>=44&&head.toggle.bounds.height>=44&&head.meta.right<=head.toggle.bounds.left+1&&
+            head.meta.top>=head.afterStrip&&head.toggle.bounds.top>=head.afterStrip&&
+            Math.max(head.meta.bottom,head.toggle.bounds.bottom)<=head.firstList+1&&head.gap<baseline,
+            "B-04 mobile panel-head must shrink the measured gap and keep both fields and action visible: "+JSON.stringify(head));
+        }else{
+          assert.equal(head.headerDisplay,"contents","B-04 desktop panel-head must preserve its original flow");
+          assert.equal(head.expanded,"true");
+        }
+        console.log("B04_PANEL_HEAD "+JSON.stringify({width,head}));
         console.log("B04_COMPOSITION "+JSON.stringify({width,composition}));
         const all=[...controls.fields,...controls.moveButtons,...controls.segmentButtons,...controls.dates];
         assert.deepEqual([controls.fields.length,controls.moveButtons.length,controls.segmentButtons.length,controls.dates.length],[2,3,3,7]);
@@ -941,6 +973,24 @@ async function captureB04DayFixture(cdp,pool,owner){
       await waitDate(dayFixture.date,"B-04 native date choice restores fixture");
       await requireDom(cdp,"B-04 exact three persisted visits restored after date navigation",`document.querySelector(".day-visits-head span")?.textContent.trim()==="3" &&
         ${JSON.stringify(rows.map(row=>row.bookingId))}.every(id=>!!document.querySelector('.owner-calendar-group [data-booking-id="'+id+'"]'))`);
+      if(width<=600){
+        const toggle=".owner-calendar-is-day .owner-timeline-toggle";
+        const lastDate=".owner-calendar-is-day .rhythm-date-strip button:last-child";
+        await evaluate(cdp,`document.querySelector(${JSON.stringify(lastDate)}).focus()`);
+        await pressKey("Tab","Tab",9);
+        await requireDom(cdp,"B-04 panel-head follows DateStrip in native Tab order",`document.activeElement===document.querySelector(${JSON.stringify(toggle)})`);
+        // Desktop capture leaves the real timeline expanded; restore mobile closed state through its native button.
+        const expanded=await evaluate(cdp,`document.querySelector(${JSON.stringify(toggle)}).getAttribute("aria-expanded")==="true"`);
+        if(expanded) await pressKey("Enter");
+        await requireDom(cdp,"B-04 timeline initially closed",`document.querySelector(${JSON.stringify(toggle)})?.getAttribute("aria-expanded")==="false"&&!document.querySelector(".owner-day-timeline")`);
+        await pressKey("Enter");
+        await requireDom(cdp,"B-04 panel-head Enter opens real timeline",`document.activeElement===document.querySelector(${JSON.stringify(toggle)})&&document.querySelector(${JSON.stringify(toggle)})?.getAttribute("aria-expanded")==="true"&&document.querySelector(".owner-day-timeline")?.innerText.includes("Пустое место не означает доступное время.")`);
+        await pressKey(" ","Space",32);
+        await requireDom(cdp,"B-04 panel-head Space closes timeline without losing focus",`document.activeElement===document.querySelector(${JSON.stringify(toggle)})&&document.querySelector(${JSON.stringify(toggle)})?.getAttribute("aria-expanded")==="false"&&!document.querySelector(".owner-day-timeline")`);
+        await pressKey("Tab","Tab",9);
+        await requireDom(cdp,"B-04 panel-head precedes first native event",`document.activeElement===document.querySelector(".day-visit-summary .owner-booking-detail > button")`);
+        console.log("B04_PANEL_HEAD_ACTIONS "+JSON.stringify({width,tabFromDate:true,enter:true,space:true,tabToEvent:true}));
+      }
       await measureB04Document(cdp,width);
       console.log("B04_DATE_NAVIGATION_ACTIONS "+JSON.stringify({width,order,previous:"2026-11-22",next:dayFixture.date,today:todayDate,restored:dayFixture.date}));
     }
