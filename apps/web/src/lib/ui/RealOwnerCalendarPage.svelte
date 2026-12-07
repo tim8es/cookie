@@ -812,6 +812,29 @@
     }
   }
   @media (max-width: 600px) {
+    /* RC9.4 calendar() mobile-list is directly inside the calendar panel
+       (line 1190), with panel-head and compact VisitRow separators
+       (lines 3, 265–310). Use the same single surface; keep real staff
+       grouping and every native detail trigger. The other card content
+       retains the existing mobile .card 21px inset. */
+    .owner-calendar-is-day .calendar-day-card {
+      --day-card-inline-inset: 21px;
+      padding-inline: var(--day-card-inline-inset);
+    }
+    .owner-calendar-is-day .owner-calendar-groups {
+      margin-inline: calc(-1 * var(--day-card-inline-inset));
+      gap: 0;
+    }
+    .owner-calendar-is-day .owner-calendar-group {
+      border: 0;
+      border-radius: 0;
+      padding: 0;
+    }
+    .owner-calendar-is-day .owner-calendar-group h3 {
+      margin: 0;
+      padding: 12px 10px;
+      border-bottom: 1px solid var(--rhythm-line);
+    }
     .owner-calendar-is-day .calendar-toolbar {
       display: grid;
       grid-template-columns: minmax(0, 1fr);

@@ -482,6 +482,12 @@ async function captureRealVisual(cdp, key, metricStorageKey) {
             metricNote:metricNote?{bounds:box(metricNote),text:metricNote.textContent.trim()}:null,
             metricValues:[...metricStrip?.querySelectorAll(".rhythm-metric")??[]].map(n=>({value:n.querySelector("strong")?.textContent.trim(),label:n.querySelector("span")?.textContent.trim()})),
             eventList:eventList?box(eventList):null,
+            eventGroups:[...eventList?.querySelectorAll(".owner-calendar-group")??[]].map(group=>{
+              const style=getComputedStyle(group),heading=group.querySelector("h3");
+              return {bounds:box(group),heading:heading?.textContent.trim(),headingBounds:heading?box(heading):null,
+                borderWidth:style.borderTopWidth,paddingInlineStart:style.paddingInlineStart,
+                fits:group.scrollWidth<=group.clientWidth+1};
+            }),
             events:[...eventList?.querySelectorAll(".day-visit-summary")??[]].map(row=>{
               const button=row.querySelector(".owner-booking-detail > button");
               const content=row.querySelector(".day-visit-content");
@@ -579,6 +585,18 @@ async function captureRealVisual(cdp, key, metricStorageKey) {
           e.action.bounds.height>=44&&e.action.bounds.width>=44&&
           e.bounds.left>=-1&&e.bounds.right<=top.dayGeometry.usableWidth+1),
           "B-04 compact events must retain fields and reachable detail actions: "+JSON.stringify(composition));
+        if(width<=600){
+          const card=top.dayGeometry.calendarCard,list=composition.eventList;
+          assert.ok(Math.abs(list.left-card.left-1)<=1&&Math.abs(card.right-list.right-1)<=1,
+            "B-04 single mobile event surface must fill the inside of the existing panel: "+JSON.stringify({card,list}));
+          assert.deepEqual(composition.eventGroups.map(g=>g.heading).sort(),[...new Set(dayFixture.visits.map(v=>v.staff))].sort());
+          assert.ok(composition.eventGroups.every(g=>g.fits&&g.headingBounds.height>0&&g.borderWidth==="0px"&&g.paddingInlineStart==="0px"&&
+            Math.abs(g.bounds.width-list.width)<=1),"B-04 keep real staff headings without nested card chrome");
+          assert.ok(composition.events.every(e=>Math.abs(e.bounds.width-list.width)<=1&&
+            Math.abs(e.action.bounds.width-e.bounds.width)<=1),"B-04 whole native event action uses full panel width");
+          assert.ok(list.height<(width===320?551.125:500.734375),
+            "B-04 flat mobile list must reduce height against exact #585 baseline");
+        }
         console.log("B04_COMPOSITION "+JSON.stringify({width,composition}));
         const all=[...controls.fields,...controls.moveButtons,...controls.segmentButtons,...controls.dates];
         assert.deepEqual([controls.fields.length,controls.moveButtons.length,controls.segmentButtons.length,controls.dates.length],[2,3,3,7]);
