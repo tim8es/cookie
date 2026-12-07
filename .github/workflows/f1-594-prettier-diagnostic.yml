@@ -1,0 +1,51 @@
+name: F1 #594 one-shot Prettier diagnostic
+on:
+  pull_request:
+    branches:
+      - test/f1-22-public-booking-openapi-on-592
+permissions:
+  contents: read
+jobs:
+  exact-format-diff:
+    if: github.head_ref == 'qa/f1-594-exact-prettier-diff'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f8eb93bd9dc9e6e47dbc47582561f4dc787f6cfd
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "26"
+      - name: Locked install on exact source
+        run: |
+          test "$(git rev-parse HEAD)" = f8eb93bd9dc9e6e47dbc47582561f4dc787f6cfd
+          test -z "$(git status --porcelain)"
+          bash scripts/ci/f1-gates.sh install
+      - name: Generate exact formatter-only patch (no GitHub writes)
+        run: |
+          set -euo pipefail
+          target=apps/api/test/public-booking-openapi.integration.test.ts
+          test "$(pnpm exec prettier --version)" = 3.6.2
+          pnpm exec prettier --write --end-of-line auto "$target"
+          pnpm exec prettier --check --end-of-line auto "$target"
+          test "$(git diff --name-only)" = "$target"
+          test -z "$(git ls-files --others --exclude-standard)"
+          git diff --check
+          git diff --binary -- "$target" > "$RUNNER_TEMP/594-prettier.patch"
+          test -s "$RUNNER_TEMP/594-prettier.patch"
+          echo "FORMAT_BLOB $(git hash-object "$target")"
+          echo FORMAT_PATCH_BEGIN
+          cat "$RUNNER_TEMP/594-prettier.patch"
+          echo FORMAT_PATCH_END
+      - name: Upload formatter diff only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact-594-prettier-diff
+          path: ${{ runner.temp }}/594-prettier.patch
+          if-no-files-found: error
+          retention-days: 7
