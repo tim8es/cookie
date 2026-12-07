@@ -631,6 +631,21 @@ async function captureRealVisual(cdp, key, metricStorageKey) {
           assert.ok(controls.dateStripScroll<=controls.dateStripClient+1,
             "B-04 all seven dates must fit the date strip: "+JSON.stringify(controls));
         }
+        if(width===1366){
+          const segment=controls.segment,move=controls.move;
+          const center=b=>(b.top+b.bottom)/2;
+          assert.ok(move.right<=segment.left+1&&segment.right<=controls.toolbar.right+1&&
+            Math.abs(center(nav.date.bounds)-center(controls.segmentButtons[0].bounds))<=5&&
+            controls.segmentButtons.every(c=>c.bounds.width>=44&&c.bounds.height>=44&&
+              Math.abs(c.bounds.top-controls.segmentButtons[0].bounds.top)<=1),
+            "B-04 desktop native date and Segment must share one horizontal toolbar row with 44px controls: "+JSON.stringify(controls));
+          assert.ok(controls.toolbar.height<141,
+            "B-04 desktop toolbar must be shorter than the measured 141px baseline");
+          console.log("B04_DESKTOP_TOOLBAR "+JSON.stringify({width,toolbar:controls.toolbar,move,segment,
+            baselineHeight:141,referenceHeight:75,delta:controls.toolbar.height-141,nav,segmentButtons:controls.segmentButtons}));
+        }
+        if(width<=600) assert.equal(controls.toolbar.height,195,
+          "B-04 desktop-only change must retain the measured mobile toolbar height");
         console.log("B04_DATE_NAVIGATION "+JSON.stringify({width,toolbar:controls.toolbar,nav}));
         console.log("B04_TOP_CONTROLS "+JSON.stringify({width,controls}));
         const segmentCascade=await inspectB04SegmentCascade(cdp,width);

@@ -798,6 +798,35 @@
     padding: 0;
     font-size: 23px;
   }
+  /* RC9.4 calendar() line 1190: date navigation and Segment share
+     the desktop toolbar. Reuse the actual branch, Today and native date
+     controls; allow the existing flex wrap when the rail leaves less room.
+     Do not change the verified mobile three-row layout. */
+  @media (min-width: 1100px) {
+    .owner-calendar-is-day .day-date-navigation {
+      flex: 1 1 420px;
+      width: auto;
+      min-width: min(100%, 420px);
+      grid-template-columns: minmax(0, 1fr) minmax(229px, 1.3fr);
+    }
+    .owner-calendar-is-day .calendar-toolbar :global(.rhythm-segment[data-component="Segment"]) {
+      flex: 0 0 auto;
+      flex-wrap: nowrap;
+      gap: 2px;
+      padding: 3px;
+      max-width: 100%;
+    }
+    .owner-calendar-is-day .calendar-toolbar :global(.rhythm-segment[data-component="Segment"] > button[data-slot="button"]) {
+      box-sizing: border-box;
+      min-width: 44px;
+      min-height: 44px;
+      min-block-size: 44px;
+      height: auto;
+      padding: 6px 8px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+  }
   /* Do not interpolate responsive control geometry (Button uses transition-all).
      Keep color/focus feedback, including while entering or leaving mobile Day. */
   .owner-calendar-is-day .calendar-toolbar :global(button[data-slot="button"]),
