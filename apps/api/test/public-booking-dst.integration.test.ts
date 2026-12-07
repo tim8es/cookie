@@ -42,12 +42,10 @@ function nextSpringTransition(): string {
     return new Date(Date.UTC(y, 2, 8 + ((7 - march8.getUTCDay()) % 7)));
   };
   const thisYear = secondSunday(year);
-  return (thisYear.getTime() > now + 2 * 86400000
-    ? thisYear
-    : secondSunday(year + 1)
-  )
-    .toISOString()
-    .slice(0, 10);
+  if (thisYear.getTime() > now + 2 * 86400000) {
+    return thisYear.toISOString().slice(0, 10);
+  }
+  return secondSunday(year + 1).toISOString().slice(0, 10);
 }
 
 test(
@@ -207,21 +205,18 @@ test(
         catalog.json().catalog.locationName,
         "Synthetic New York branch",
       );
+      const slotsQuery = new URLSearchParams({ staffId, serviceId, date });
       const slots = await app.inject({
         method: "GET",
-        url:
-          publicUrl +
-          "/slots?" +
-          new URLSearchParams({ staffId, serviceId, date }).toString(),
+        url: publicUrl + "/slots?" + slotsQuery.toString(),
       });
       assert.equal(slots.statusCode, 200);
       // 03:00 EDT is unambiguous after the spring transition.
       const startAt = date + "T07:00:00.000Z";
       const endAt = date + "T08:00:00.000Z";
       const occupiedUntil = date + "T08:15:00.000Z";
-      const selected = (
-        slots.json() as { startAt: string; endAt: string }[]
-      ).find((slot) => slot.startAt === startAt);
+      const offered: { startAt: string; endAt: string }[] = slots.json();
+      const selected = offered.find((slot) => slot.startAt === startAt);
       assert.ok(selected);
       assert.deepEqual(selected, { startAt, endAt });
       const created = await app.inject({
@@ -257,16 +252,14 @@ test(
           price: "100000",
         },
       ]);
+      const calendarQuery = new URLSearchParams({
+        locationId: owner.locationId,
+        date,
+        days: "1",
+      });
       const calendar = await app.inject({
         method: "GET",
-        url:
-          prefix +
-          "/owner-calendar?" +
-          new URLSearchParams({
-            locationId: owner.locationId,
-            date,
-            days: "1",
-          }).toString(),
+        url: prefix + "/owner-calendar?" + calendarQuery.toString(),
         headers: { authorization: "Bearer " + ownerToken },
       });
       assert.equal(calendar.statusCode, 200);
