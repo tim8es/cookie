@@ -45,7 +45,9 @@ function nextSpringTransition(): string {
   if (thisYear.getTime() > now + 2 * 86400000) {
     return thisYear.toISOString().slice(0, 10);
   }
-  return secondSunday(year + 1).toISOString().slice(0, 10);
+  return secondSunday(year + 1)
+    .toISOString()
+    .slice(0, 10);
 }
 
 test(
