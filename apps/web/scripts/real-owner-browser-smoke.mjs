@@ -3611,6 +3611,120 @@ async function main() {
         "!document.querySelector('.real-owner-nav, form')");
     }
     assert.deepEqual(unavailableApiRequests, [], "Unpublished salon URL triggered authenticated API");
+    // #304 narrow baseline: confirmed writes only, ordinary F5, no uncertain
+    // response injection, recovery route, stored request key or new permission.
+    // Use the existing separately registered synthetic owner, not a new fixture.
+    await viewport(cdp,1280,800);
+    script = await loadAndEnterTelegram(cdp, origin, signedProof(botToken,onboardingUserId), script, "business");
+    await requireDom(cdp,"#304 synthetic owner account",
+      "document.querySelector('.real-owner-nav') || document.querySelector('.identity-organization-list')?.innerText.includes("+JSON.stringify(onboardingOrganization)+")");
+    if (!await evaluate(cdp,"Boolean(document.querySelector('.real-owner-nav'))"))
+      await evaluate(cdp,"[...document.querySelectorAll('.identity-organization-list button')].find(b=>b.textContent.includes("+JSON.stringify(onboardingOrganization)+")&&!b.disabled).click()");
+    await requireOverview(cdp);
+    await requireDom(cdp,"#304 same synthetic salon",
+      "document.querySelector('[data-component=PageHeader]')?.innerText.includes("+JSON.stringify(onboardingOrganization)+")");
+    // Reload must use the real browser session, not replay a synthetic SDK proof.
+    await cdp.send("Page.removeScriptToEvaluateOnNewDocument",{identifier:script});
+    script = undefined;
+    const setupTenant = onboardingRows.rows[0].tenant_id;
+    const setupRoot = "/v1/organizations/"+setupTenant;
+    const setupRequests = new Map();
+    const setupReplies = [];
+    let setupWrites = 0;
+    cdp.onEvent("Network.requestWillBeSent", ({requestId,request})=>{
+      if(!request.url.startsWith(origin)) return;
+      const path = new URL(request.url).pathname;
+      if(!["/locations","/services","/staff"].some(suffix=>path===setupRoot+suffix)) return;
+      setupRequests.set(requestId,{path,method:request.method});
+      if(request.method==="POST") setupWrites++;
+    });
+    cdp.onEvent("Network.responseReceived",({requestId,response})=>{
+      const request=setupRequests.get(requestId);
+      if(request) setupReplies.push({...request,requestId,status:response.status});
+    });
+    const readSetupReply = async (since, suffix, method, status) => {
+      const reply=await poll("#304 "+method+" "+suffix+" "+status,()=>
+        setupReplies.slice(since).find(r=>r.path===setupRoot+suffix && r.method===method && r.status===status));
+      const value=await cdp.send("Network.getResponseBody",{requestId:reply.requestId});
+      assert.equal(value.base64Encoded,false);
+      return JSON.parse(value.body);
+    };
+    const setupState = async () => (await pool.query(
+      "SELECT " +
+      "(SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM cookie_tenancy.locations l WHERE l.tenant_id=$1::uuid) AS locations," +
+      "(SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM cookie_catalog.services s WHERE s.tenant_id=$1::uuid) AS services," +
+      "(SELECT jsonb_agg(to_jsonb(p) ORDER BY p.id) FROM cookie_staff.staff_profiles p WHERE p.tenant_id=$1::uuid) AS staff," +
+      "(SELECT count(*)::int FROM cookie_tenancy.location_create_receipts WHERE tenant_id=$1::uuid) AS location_receipts," +
+      "(SELECT count(*)::int FROM cookie_catalog.service_create_receipts WHERE tenant_id=$1::uuid) AS service_receipts," +
+      "(SELECT count(*)::int FROM cookie_staff.staff_create_receipts WHERE tenant_id=$1::uuid) AS staff_receipts",
+      [setupTenant])).rows[0];
+    const restoreConfirmed = async ({suffix,key,collection,name,id}) => {
+      const saved=await setupState();
+      const before=setupReplies.length, writes=setupWrites, auth=responses.length;
+      await cdp.send("Page.reload");
+      await poll("#304 browser session restored",()=>responses.slice(auth).some(r=>r.path==="/v1/auth/browser-session"&&r.status===200));
+      await requireDom(cdp,"#304 restored route and exact visible catalog record",
+        "location.pathname==="+JSON.stringify(suffix)+" && document.querySelector('.real-owner-nav') && [...document.querySelectorAll('.list-items [data-component=RecordRow]')].filter(r=>r.querySelector('strong')?.textContent.trim()==="+JSON.stringify(name)+").length===1");
+      const result=await readSetupReply(before,suffix,"GET",200);
+      const matches=result[collection].filter(record=>record.id===id);
+      assert.equal(matches.length,1);
+      assert.equal(matches[0].displayName,name);
+      assert.ok(saved[key].some(record=>record.id===id),"Confirmed HTTP ID must exist in PostgreSQL");
+      assert.ok(JSON.stringify(await setupState())===JSON.stringify(saved),"Setup rows or receipt counts changed on ordinary reload");
+      assert.equal(setupWrites,writes,"Reload must not repeat a setup POST");
+      assert.equal(responses.slice(auth).filter(r=>r.path==="/v1/auth/telegram/identity").length,0);
+      assert.equal(await evaluate(cdp,"localStorage.length + sessionStorage.length"),0);
+      console.log("PASS #304 confirmed "+collection+": F5 restored same server record ID, fresh GET, unchanged SQL/receipt counts, no new POST");
+    };
+    const setupBaseline=await setupState();
+    assert.equal(setupBaseline.locations.length,1);
+    assert.equal(setupBaseline.services,null);
+    assert.equal(setupBaseline.staff,null);
+    await button(cdp,"Филиалы");
+    await requireDom(cdp,"#304 location form ready","document.querySelector('.owner-form input') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    await fill(cdp,".owner-form input[placeholder='Студия на Невском']","Synthetic 304 Branch");
+    await fill(cdp,".owner-form input[placeholder='Europe/Moscow']","Europe/Moscow");
+    let checkpoint=setupReplies.length;
+    await submitValidForm(cdp,".owner-form");
+    await requireDom(cdp,"#304 confirmed location UI","document.querySelector('.list-items')?.innerText.includes('Synthetic 304 Branch') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    const setupLocation=(await readSetupReply(checkpoint,"/locations","POST",201)).location;
+    await restoreConfirmed({suffix:"/locations",key:"locations",collection:"locations",name:setupLocation.displayName,id:setupLocation.id});
+    await button(cdp,"Услуги");
+    await waitForm(cdp,"#304 service form");
+    await fill(cdp,".owner-form input:not([type=number])","Synthetic 304 Service");
+    await evaluate(cdp,"(()=>{const n=document.querySelectorAll('.owner-form input[type=number]');n[0].value='45';n[0].dispatchEvent(new Event('input',{bubbles:true}));n[1].value='1200';n[1].dispatchEvent(new Event('input',{bubbles:true}));})()");
+    await fill(cdp,".owner-form input[name=post-service-buffer-minutes]","15");
+    checkpoint=setupReplies.length;
+    await submitValidForm(cdp,".owner-form");
+    await requireDom(cdp,"#304 confirmed service UI","document.querySelector('.list-items')?.innerText.includes('Synthetic 304 Service') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    const setupService=(await readSetupReply(checkpoint,"/services","POST",201)).service;
+    await restoreConfirmed({suffix:"/services",key:"services",collection:"services",name:setupService.displayName,id:setupService.id});
+    await button(cdp,"Мастера");
+    await requireDom(cdp,"#304 staff form ready","document.querySelectorAll('.owner-form select').length===2");
+    await fill(cdp,".owner-form select",setupLocation.id,"change");
+    await requireDom(cdp,"#304 staff service selected","[...document.querySelectorAll('.owner-form select')].some(s=>s.value==="+JSON.stringify(setupService.id)+")");
+    await evaluate(cdp,"(()=>{const n=document.querySelectorAll('.owner-form input');n[0].value='Synthetic 304 Staff';n[0].dispatchEvent(new Event('input',{bubbles:true}));n[1].value='Stylist';n[1].dispatchEvent(new Event('input',{bubbles:true}));})()");
+    checkpoint=setupReplies.length;
+    await submitValidForm(cdp,".owner-form");
+    await requireDom(cdp,"#304 confirmed staff UI","document.querySelector('.list-items')?.innerText.includes('Synthetic 304 Staff') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    const setupStaff=(await readSetupReply(checkpoint,"/staff","POST",201)).staff;
+    assert.ok(setupStaff.assignments.some(a=>a.locationId===setupLocation.id && a.serviceIds.includes(setupService.id)));
+    await fill(cdp,".staff-directory input[type=search]","Synthetic 304");
+    await fill(cdp,".owner-form input:nth-of-type(1)","Unsaved synthetic draft");
+    await requireDom(cdp,"#304 transient form and filter before F5","document.querySelector('.staff-directory input').value==='Synthetic 304' && document.querySelector('.owner-form input').value==='Unsaved synthetic draft'");
+    await restoreConfirmed({suffix:"/staff",key:"staff",collection:"staff",name:setupStaff.displayName,id:setupStaff.id});
+    const transient = await evaluate(cdp,"({filter:document.querySelector('.staff-directory input')?.value,form:document.querySelector('.owner-form input')?.value})");
+    assert.deepEqual(transient,{filter:"",form:""});
+    console.log("CHECK #304 ordinary F5 resets unsaved Staff draft and search filter; confirmed record restored from API");
+    const finalSetup=await setupState();
+    assert.equal(finalSetup.locations.length,2);
+    assert.equal(finalSetup.services.length,1);
+    assert.equal(finalSetup.staff.length,1);
+    assert.equal(finalSetup.location_receipts,setupBaseline.location_receipts+1);
+    assert.equal(finalSetup.service_receipts,setupBaseline.service_receipts+1);
+    assert.equal(finalSetup.staff_receipts,setupBaseline.staff_receipts+1);
+    assert.equal(setupWrites,3);
+    console.log("PASS #304 confirmed setup baseline: one new Location, Service and Staff receipt each; no replay after F5");
     await writeRealVisualManifest(cdp);
     console.log("PASS integrated real owner/customer browser: direct owner routes and history navigation, fresh protected reads and fail-closed revocation, Overview + Location + Service create/edit + Staff + ShiftPlan, staging activation/publication, real client catalog and opt-in Booking, PostgreSQL restart persistence, logout and 4 viewports.");
   } finally {
