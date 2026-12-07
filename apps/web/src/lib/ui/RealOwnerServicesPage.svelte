@@ -64,12 +64,15 @@
   // Keep the same key when an uncertain HTTP response is retried.
   let pendingKey = "";
   let editing: RealService | null = null;
+  // Published services use the policy panel only, never the catalog editor.
+  let policyOnly: RealService | null = null;
   let stale = false;
   let uncertain = false;
 
-  $: policyService = servicePolicyEnabled && loaded && !loading && !saving && !stale && !uncertain && editing
-    ? services.find(service => service.id === editing?.id &&
-        service.revision === editing?.revision && !service.active)
+  $: policyTarget = policyOnly ?? editing;
+  $: policyService = servicePolicyEnabled && loaded && !loading && !saving && !stale && !uncertain && policyTarget
+    ? services.find(service => service.id === policyTarget?.id &&
+        service.revision === policyTarget?.revision && service.active === policyTarget?.active)
     : undefined;
 
   const priceFormatter = new Intl.NumberFormat("ru-RU", {
@@ -125,6 +128,7 @@
 
   function startEdit(service: RealService): void {
     if (saving || loading || uncertain || service.active) return;
+    policyOnly = null;
     editing = service;
     form = {
       serviceName: service.displayName,
@@ -139,7 +143,15 @@
     void tick().then(() => editor?.focusName());
   }
 
+  function startPolicyEdit(service: RealService): void {
+    if (!servicePolicyEnabled || !service.active || !loaded || saving || loading || uncertain || stale) return;
+    resetForm();
+    notice = "";
+    policyOnly = service;
+  }
+
   function resetForm(): void {
+    policyOnly = null;
     editing = null;
     form = emptyRealServiceForm();
     pendingKey = "";
@@ -164,7 +176,7 @@
   }
 
   async function save(): Promise<void> {
-    if (saving || loading || !loaded || stale) return;
+    if (saving || loading || !loaded || stale || policyOnly) return;
     const draft = realServiceDraftFromForm(form);
     if (!draft) {
       saveError = "Укажите название, длительность, цену и буфер. Введите 0, если услуга бесплатная или не требует буфера.";
@@ -217,7 +229,7 @@
     <ActionButton onclick={() => void refresh()} disabled={loading || saving}>Обновить</ActionButton>
   {/snippet}
   {#snippet primaryAction()}
-    {#if loaded && !editing && !uncertain && !stale}
+    {#if loaded && !editing && !policyOnly && !uncertain && !stale}
       <ActionButton tone="primary" onclick={() => editor?.focusName()} disabled={loading || saving}>
         <Plus size={17} aria-hidden="true" />Новая услуга
       </ActionButton>
@@ -249,7 +261,7 @@
         <OwnerReadPlaceholder label="Загружаем услуги с сервера…" />
       {:else if loaded && services.length === 0}
         <EmptyState title="Услуг пока нет" description="Создайте первый черновик."
-          actionLabel={!saving && !uncertain && !stale && !editing ? "Добавить услугу" : undefined}
+          actionLabel={!saving && !uncertain && !stale && !editing && !policyOnly ? "Добавить услугу" : undefined}
           onAction={() => editor?.focusName()} />
       {:else if loaded}
         <div class="service-directory" aria-label="Фильтры услуг">
@@ -283,6 +295,13 @@
                       <span class="service-edit-icon" aria-hidden="true"><Pencil size={18} /></span>
                       <span class="service-edit-text">Изменить</span>
                     </ActionButton>
+                  {:else if servicePolicyEnabled}
+                    <ActionButton disabled={saving || uncertain || loading || stale}
+                      label={"Правила записи: " + service.displayName}
+                      onclick={() => startPolicyEdit(service)}>
+                      <span class="service-edit-icon" aria-hidden="true"><Pencil size={18} /></span>
+                      <span class="service-edit-text">Правила записи</span>
+                    </ActionButton>
                   {/if}
                 {/snippet}
               </RecordRow>
@@ -293,6 +312,16 @@
     </ThemeScope>
   </section>
   {#if loaded}
+    {#if servicePolicyEnabled && policyOnly}
+      <section class="card" aria-label="Правила опубликованной услуги">
+        <h2>Правила записи: {policyOnly.displayName}</h2>
+        <p class="owner-form-note">Услуга опубликована. Название, длительность, цена и буфер недоступны для изменения.</p>
+        <ActionButton onclick={resetForm}>Закрыть правила записи</ActionButton>
+      </section>
+      {#if !loading && !policyService}
+        <p role="status">Выберите актуальную опубликованную услугу повторно.</p>
+      {/if}
+    {:else}
     <ServiceForm
       bind:this={editor}
       serviceName={form.serviceName}
@@ -310,6 +339,7 @@
       onCancelEdit={resetForm}
       frozen={uncertain}
     />
+    {/if}
     {#if policyService && loadPolicyPanel}
       {#key policyService.id}
         {#await loadPolicyPanel()}

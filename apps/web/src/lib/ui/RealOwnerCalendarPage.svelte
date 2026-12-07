@@ -299,7 +299,32 @@
   {/snippet}
 </PageHeader>
 
-<section bind:this={calendarRoot} tabindex="-1" class="card owner-calendar" class:owner-calendar-is-day={!monthMode && days === 1} class:owner-calendar-is-week={!monthMode && days === 7} aria-label="Календарь записей владельца">
+{#snippet calendarMetrics(data: OwnerCalendar)}
+      <MetricStrip label={days === 7 ? "Показатели недели филиала" : "Показатели дня филиала"}
+        storageKey={"kuki:owner:calendar:metrics:" + session.tenantId}
+        items={calendarPeriodMetrics(data)} />
+      <p class="owner-form-note">Только подтверждённые записи за выбранный период; длительность услуг в его границах, без буфера. Мастера с записями — не все доступные мастера.</p>
+{/snippet}
+
+{#snippet calendarInspector(data: OwnerCalendar)}
+  <div class="calendar-inspector">
+    <OwnerCalendarDayVisits {data} locationId={branchId} localDate={stripDate} onOpen={openTimelineBooking} />
+    {#if data.locationId === branchId && data.localDate === date}
+      <OwnerCalendarFreeWindows {data} {session} {reads} locations={branches}
+        open={showAvailability} disabled={expired || !!lockedBookingId}
+        onToggle={() => { if (!lockedBookingId) showAvailability = !showAvailability; }} />
+    {/if}
+  </div>
+{/snippet}
+
+<section bind:this={calendarRoot} tabindex="-1" class="owner-calendar" class:card={monthMode || days !== 1} class:owner-calendar-is-day={!monthMode && days === 1} class:owner-calendar-is-week={!monthMode && days === 7} aria-label="Календарь записей владельца">
+  {#if !monthMode && days === 1 && data && !error && branches.length && !monthData && !loading && !expired && data.days === days && data.locationId === branchId && data.localDate === date}
+    <div class="calendar-day-metrics">
+      {@render calendarMetrics(data)}
+    </div>
+  {/if}
+  <div class="calendar-day-layout" class:day-with-rail={!!data && !error && !!branches.length && !monthData && !monthMode && days === 1 && data.days === days && data.locationId === branchId && data.localDate === date && !loading && !expired}>
+    <div class="calendar-day-card" class:card={!monthMode && days === 1}>
   {#if branches.length}
     <div class="calendar-toolbar">
       <label class="field">Филиал
@@ -350,14 +375,11 @@
   {:else if monthData}
     <OwnerCalendarMonthView data={monthData} selectedDate={date} onDay={openMonthDay} />
   {:else if data}
-    {#if !monthMode && !loading && !expired && data.days === days && data.locationId === branchId && data.localDate === date}
-      <MetricStrip label={days === 7 ? "Показатели недели филиала" : "Показатели дня филиала"}
-        storageKey={"kuki:owner:calendar:metrics:" + session.tenantId}
-        items={calendarPeriodMetrics(data)} />
-      <p class="owner-form-note">Только подтверждённые записи за выбранный период; длительность услуг в его границах, без буфера. Мастера с записями — не все доступные мастера.</p>
+    {#if days !== 1 && !monthMode && !loading && !expired && data.days === days && data.locationId === branchId && data.localDate === date}
+      {@render calendarMetrics(data)}
     {/if}
     <p>Часовой пояс: {data.timeZone}. Записей: {data.entries.length} (все статусы).</p>
-    <div class="calendar-content-split" class:day-with-rail={data.days === days && !monthMode && data.locationId === branchId && data.localDate === date && !loading && !expired}>
+    <div class="calendar-content-split" class:day-with-rail={days !== 1 && data.days === days && !monthMode && data.locationId === branchId && data.localDate === date && !loading && !expired}>
       <div class="calendar-content-main">
       {#if data.days === 1 && data.rangeStartAt && data.rangeEndAt && (data.entries.length || publishedShifts.length)}
           <Button type="button" variant="outline" class="owner-timeline-toggle" aria-expanded={showTimeline} onclick={() => { showTimeline = !showTimeline; }}>
@@ -404,8 +426,8 @@
             <section class="owner-calendar-group">
               <h3>{group.label}</h3>
               {#each group.entries as item (item.id)}
-            <div class="schedule-summary">
-              <div>
+            <div class="schedule-summary day-visit-summary">
+              <div class="day-visit-content">
                 <strong>{item.serviceName}</strong>
                 <p>{item.staffName}</p>
                 <p>{calendarClock?.format(new Date(item.startAt))} — {calendarClock?.format(new Date(item.endAt))}</p>
@@ -440,32 +462,42 @@
         {/if}
       {/if}
       </div>
-      {#if data.days === days && !monthMode && !loading && !expired}
-        <div class="calendar-inspector">
-          <OwnerCalendarDayVisits {data} locationId={branchId} localDate={stripDate} onOpen={openTimelineBooking} />
-          {#if data.locationId === branchId && data.localDate === date}
-            <OwnerCalendarFreeWindows {data} {session} {reads} locations={branches}
-              open={showAvailability} disabled={expired || !!lockedBookingId}
-              onToggle={() => { if (!lockedBookingId) showAvailability = !showAvailability; }} />
-          {/if}
-        </div>
+      {#if days !== 1 && data.days === days && !monthMode && !loading && !expired}
+        {@render calendarInspector(data)}
       {/if}
     </div>
     <p class="owner-form-note">Стоимость сохранена при бронировании. Названия услуг и мастеров — из текущего справочника.</p>
   {/if}
+    </div>
+    {#if data && !error && branches.length && !monthData && !monthMode && days === 1 && data.days === days && !loading && !expired}
+      {@render calendarInspector(data)}
+    {/if}
+  </div>
 </section>
 
 <style>
-  .calendar-content-split, .calendar-content-main { display: contents; }
+  .calendar-content-split, .calendar-content-main,
+  .calendar-day-layout, .calendar-day-card { display: contents; }
+  /* Day only: the calendar card and inspector are siblings, as in RC9.4.
+     Week/month keep their existing card and layout. */
+  .owner-calendar-is-day .calendar-day-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 16px;
+  }
+  .owner-calendar-is-day .calendar-day-card { display: block; min-width: 0; }
   .calendar-inspector { display: grid; min-width: 0; gap: 16px; }
   @media (min-width: 1100px) {
-    .calendar-content-split.day-with-rail {
+    .calendar-content-split.day-with-rail,
+    .calendar-day-layout.day-with-rail {
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(235px, 280px);
       gap: 18px;
       align-items: start;
     }
-    .day-with-rail > .calendar-content-main { display: grid; min-width: 0; gap: 12px; }
+    .day-with-rail > .calendar-content-main,
+    .calendar-day-layout.day-with-rail .calendar-content-main { display: grid; min-width: 0; gap: 12px; }
   }
 
   .owner-calendar {
@@ -569,7 +601,139 @@
   @media (max-width: 900px) {
     .owner-calendar-groups { grid-template-columns: minmax(0, 1fr); }
   }
+  /* RC9.4 calendar(): summary precedes day-split (concept lines 1335–1339).
+     Keep MetricStrip's own preference, labels and authorized values. */
+  .calendar-day-metrics {
+    min-width: 0;
+    margin-block-end: 12px;
+  }
+  .calendar-day-metrics :global(.rhythm-metrics-toggle) {
+    min-height: 44px;
+  }
+  .calendar-day-metrics > .owner-form-note {
+    margin: 6px 0 0;
+  }
+  /* RC9.4 eventRow -> compact VisitRow: one dense separated record with
+     8px horizontal rhythm. Keep the actual detail trigger and all fields. */
+  .owner-calendar-is-day .owner-calendar-group {
+    padding: 8px;
+  }
+  .owner-calendar-is-day .day-visit-summary {
+    display: block;
+    padding: 10px 8px;
+    border-bottom-color: var(--rhythm-line);
+  }
+  .owner-calendar-is-day .day-visit-content {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    align-items: start;
+    gap: 4px 8px;
+    min-width: 0;
+  }
+  .owner-calendar-is-day .day-visit-content > strong,
+  .owner-calendar-is-day .day-visit-content > p:nth-of-type(-n+2),
+  .owner-calendar-is-day .day-visit-content > :global(.owner-booking-detail) {
+    grid-column: 1 / -1;
+  }
+  .owner-calendar-is-day .day-visit-content > p {
+    margin: 0;
+    line-height: 1.4;
+    min-width: 0;
+  }
+  .owner-calendar-is-day .day-visit-content > .status-pill {
+    justify-self: start;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding: 3px 6px;
+  }
+  .owner-calendar-is-day .day-visit-content > :global(.owner-booking-detail > button[data-slot="button"]) {
+    min-height: 44px;
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+    transition-property: color, background-color, border-color, box-shadow;
+  }
+  /* RC9.4 compact day controls. Keep the real controls, DOM order and
+     native date picker; scope every override to the day view. */
+  .owner-calendar-is-day .calendar-toolbar {
+    padding: 8px 0;
+    gap: 8px;
+  }
+  .owner-calendar-is-day .calendar-toolbar .field {
+    margin: 0;
+    gap: 4px;
+  }
+  .owner-calendar-is-day .calendar-move :global(button) {
+    font-size: 12px;
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+  /* Do not interpolate responsive control geometry (Button uses transition-all).
+     Keep color/focus feedback, including while entering or leaving mobile Day. */
+  .owner-calendar-is-day .calendar-toolbar :global(button[data-slot="button"]),
+  .owner-calendar-is-day .calendar-date-strip :global(button[data-slot="button"]) {
+    transition-property: color, background-color, border-color, box-shadow;
+  }
+  @media (max-width: 360px) {
+    /* Classic scrollbar reduces clientWidth below the legacy body minimum.
+       Only relax it while this verified day screen is mounted. */
+    :global(body:has(.verified-owner-shell .owner-calendar-is-day)) {
+      min-width: 0;
+    }
+  }
   @media (max-width: 600px) {
+    .owner-calendar-is-day .calendar-toolbar {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      align-items: stretch;
+    }
+    .owner-calendar-is-day .calendar-toolbar .field {
+      width: 100%;
+    }
+    .owner-calendar-is-day .calendar-move {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .owner-calendar-is-day .calendar-move :global(button) {
+      min-width: 0;
+      padding-inline: 4px;
+    }
+    .owner-calendar-is-day .calendar-toolbar :global([data-component="Segment"]) {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      min-width: 0;
+      gap: 2px;
+      padding: 3px;
+    }
+    /* Target the actual Rhythm Button slot, not only its element tag.
+       Preserve a 44px minimum even when the shared Segment uses 40px. */
+    .owner-calendar-is-day .calendar-toolbar :global(.rhythm-segment[data-component="Segment"] > button[data-slot="button"]) {
+      min-width: 0;
+      box-sizing: border-box;
+      height: auto;
+      min-height: 44px;
+      min-block-size: 44px;
+      padding: 6px 2px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .owner-calendar-is-day .calendar-date-strip :global(.rhythm-date-strip) {
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      grid-auto-columns: minmax(0, 1fr);
+      gap: 2px;
+      padding: 0;
+    }
+    .owner-calendar-is-day .calendar-date-strip :global(.rhythm-day) {
+      width: 100%;
+      min-width: 0;
+      min-height: 44px;
+      padding: 4px 1px;
+      font-size: 12px;
+    }
+    .owner-calendar-is-day .calendar-date-strip :global(.rhythm-day small) {
+      font-size: 10px;
+    }
     .owner-calendar-is-week {
       padding: 12px;
     }

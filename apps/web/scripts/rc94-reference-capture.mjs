@@ -25,6 +25,13 @@ const authComparability = {
   reason: "RC9.4 business login/register shows email and Telegram together; #548 compiled runtime captures provider-specific email-only and Telegram-only states. These are not equivalent states.",
 };
 const widths = [[320,568],[375,812],[768,900],[1366,900],[1440,900]];
+const dayWidths = [[320,812],[375,812],[1366,900]];
+const dayFixture = {date:"2026-11-23",branch:"Центр",timeZone:"Europe/Moscow",
+  visits:[
+    {time:"10:00",customer:"Клиент 01",staff:"Анна К.",service:"Женская стрижка",minutes:60,priceKopecks:280000},
+    {time:"11:00",customer:"Клиент 02",staff:"Мария В.",service:"Окрашивание в один тон",minutes:120,priceKopecks:540000},
+    {time:"13:00",customer:"Клиент 03",staff:"Анна К.",service:"Укладка",minutes:45,priceKopecks:180000},
+  ]};
 const scenes = [
   { key: "B-03-sample-day", screen: "B-03", route: "overview", title: "Обзор",
     state: "prototype-sample-day", actualCandidate: "B-03-empty-day" },
@@ -32,6 +39,8 @@ const scenes = [
     state: "prototype-empty-day", actualCandidate: "B-03-empty-day", emptyDay: true },
   { key: "B-04-sample-month", screen: "B-04", route: "calendar", title: "Календарь",
     state: "prototype-sample-month", actualCandidate: "B-04-month", month: true },
+  { key:"B-04-day-visits",screen:"B-04",route:"calendar",title:"Календарь",
+    state:"prototype-confirmed-day-visits",actualCandidate:"B-04-day-visits",dayVisits:true,widths:dayWidths },
 ];
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -94,7 +103,7 @@ async function main() {
     await mkdir(output, { recursive: true });
     const records = [];
     for (const scene of scenes) {
-      for (const [width, height] of widths) {
+      for (const [width, height] of scene.widths ?? widths) {
         await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
         const url = origin + "/kuki-concept-rc9.4.html?start=owner&screen=" + scene.route;
         const navigation = await cdp.send("Page.navigate", { url });
@@ -126,19 +135,88 @@ async function main() {
           await click(cdp, '[data-act="view:month"]');
           await requireDom(cdp, "reference month grid", "document.querySelector('.month-work [data-act^=monthPick]')");
         }
-        const metadata = await evaluate(cdp, `(async()=>{
+        if (scene.dayVisits) {
+          // Original prototype controls only: select the Central branch, then the day.
+          await requireDom(cdp,"B-04 branch menu","document.querySelector('summary[aria-label=\\\"Филиал: Все филиалы\\\"]')");
+          await click(cdp,'summary[aria-label="Филиал: Все филиалы"]');
+          await requireDom(cdp,"B-04 Central option","document.querySelector('[data-act=\\\"rc8branch:0\\\"]')?.getClientRects().length");
+          await click(cdp,'[data-act="rc8branch:0"]');
+          await requireDom(cdp,"B-04 Central day",`document.querySelector('summary[aria-label="Филиал: Центр"]') &&
+            document.querySelector('[data-act="view:day"][aria-pressed=true]') &&
+            document.querySelector('[data-act="calendarDate:10:23"][aria-pressed=true]') &&
+            document.querySelectorAll('.day-inspector .inspector-row').length===3 &&
+            !document.querySelector('dialog[open]')`);
+        }
+        const measure = anchor => evaluate(cdp, `(async()=>{
           window.scrollTo(0,0);
           await document.fonts.ready;
+          const panel = ${scene.dayVisits} ? document.querySelector(".day-inspector .inspector-section") : null;
           await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-          return {width:innerWidth,height:innerHeight,dpr:devicePixelRatio,
+          if(panel && ${JSON.stringify(anchor)}!==null){
+            window.scrollTo({top:scrollY+panel.getBoundingClientRect().top-${JSON.stringify(anchor)},left:0,behavior:"instant"});
+            await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+          }
+          const box=node=>{const {left,top,right,bottom,width,height}=node.getBoundingClientRect();return {left,top,right,bottom,width,height}};
+          const toolbar=panel ? document.querySelector(".day-split .toolbar") : null;
+          const dates=panel ? document.querySelector(".day-split .datebar") : null;
+          const header=panel ? document.querySelector(".rc9-page-header") : null;
+          const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),panelScroll:panel.scrollTop,
+            composition:(()=>{
+              const metrics=document.querySelector(".workspace > .metrics-widget");
+              const grid=metrics?.querySelector(".metrics-grid");
+              const eventList=document.querySelector(".day-split .mobile-list");
+              const visible=node=>node?.getClientRects().length>0;
+              return {metrics:metrics?box(metrics):null,metricGrid:grid?box(grid):null,
+                eventList:visible(eventList)?box(eventList):null,
+                events:[...eventList?.querySelectorAll(".ui-visit-compact")??[]].filter(visible).map(node=>({bounds:box(node)}))};
+            })(),
+            topControls:{header:header?box(header):null,toolbar:toolbar?box(toolbar):null,dateStrip:dates?box(dates):null,
+              dateStripClient:dates?.clientWidth,dateStripScroll:dates?.scrollWidth},
+            documentGeometry:{usable:document.documentElement.clientWidth,document:document.documentElement.scrollWidth,body:document.body.scrollWidth,
+              bodyMinWidth:getComputedStyle(document.body).minWidth},
+            rows:[...panel.querySelectorAll(".inspector-row")].map(row=>({
+              time:row.querySelector(".mono")?.textContent.trim(),
+              customer:row.querySelector("span b")?.textContent.trim(),
+              service:row.querySelector("small")?.textContent.trim(),bounds:box(row),
+              visible:row.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}),
+            }))} : undefined;
+          return {width:innerWidth,height:innerHeight,dpr:devicePixelRatio,dayGeometry,
             locale:navigator.language,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,
             colorScheme:matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light",
             fontFamily:getComputedStyle(document.body).fontFamily,
             scrollWidth:document.documentElement.scrollWidth};
         })()`);
+        // The original mobile page ends before an 80px anchor is reachable.
+        // Preserve its genuine top viewport, then align both implementations
+        // at attainable panel-top coordinates measured in the previous CI.
+        const anchor = width===320 ? 365 : width===375 ? 335 : 80;
+        let topOfPage;
+        if(scene.dayVisits){
+          const top=await measure(null);
+          assert.equal(top.dayGeometry.scrollY,0);
+          assert.equal(top.dayGeometry.scrollX,0);
+          const shot=await cdp.send("Page.captureScreenshot",{format:"png",fromSurface:true,captureBeyondViewport:false});
+          const bytes=Buffer.from(shot.data,"base64");
+          assert.ok(bytes.length>1500);
+          assert.equal(bytes.readUInt32BE(16),width);
+          assert.equal(bytes.readUInt32BE(20),height);
+          const file=scene.key+"-"+width+"-top.png";
+          await writeFile(join(output,file),bytes,{flag:"wx"});
+          topOfPage={file,scrollAnchor:"page-start",dayGeometry:top.dayGeometry,referenceSha256:digest(bytes)};
+        }
+        const metadata=await measure(scene.dayVisits?anchor:null);
         assert.equal(metadata.width, width);
         assert.equal(metadata.height, height);
         assert.equal(metadata.dpr, 1);
+        if(scene.dayVisits){
+          const g=metadata.dayGeometry;
+          assert.ok(g&&g.panel.width>0&&g.panel.height>0&&g.panelScroll===0&&Math.abs(g.scrollX)<=1);
+          assert.ok(Math.abs(g.panel.top-anchor)<=2,"B-04 reference panel anchor not reached: "+JSON.stringify(g));
+          assert.deepEqual(g.rows.map(({time,customer,service})=>({time,customer,service})),
+            dayFixture.visits.map(({time,customer,service})=>({time,customer,service})));
+          assert.ok(g.rows.every(r=>r.visible&&r.bounds.width>0&&r.bounds.height>0&&r.bounds.top>=-1&&r.bounds.bottom<=height+1),
+            "B-04 reference visits must be in viewport");
+        }
         const shot = await cdp.send("Page.captureScreenshot", { format: "png", fromSurface: true, captureBeyondViewport: false });
         const png = Buffer.from(shot.data, "base64");
         assert.ok(png.length > 1500);
@@ -150,7 +228,10 @@ async function main() {
         records.push({ key: scene.key, screen: scene.screen, actor: "owner", state: scene.state,
           route: scene.route, file, ...metadata, referenceSha256: digest(png),
           actualCandidate: scene.actualCandidate, dataMatch: "NOT VERIFIED", approval: "NOT REVIEWED",
-          comparison: "NOT RUN" });
+          comparison: "NOT RUN",
+          ...(scene.dayVisits ? {dayFixture,scrollAnchor:"visit-panel-top",anchorTargetPx:anchor,anchorActualPx:metadata.dayGeometry.panel.top,topOfPage,
+            comparability:"PANEL STRUCTURE ONLY",pixelAcceptance:"BLOCKED",
+            comparisonReason:"Same confirmed visit times and services; original displays customer labels, runtime displays staff and status; other controls and fonts differ."} : {}) });
       }
     }
     // B-01 references are captured from the approved original concept at d0db9e6.
@@ -234,7 +315,7 @@ async function main() {
 
     assert.equal(authWidths.length * 2, 6, "B-01 reference capture must produce exactly six PNGs");
 
-    assert.equal(records.length, scenes.length * widths.length + authWidths.length * 2);
+    assert.equal(records.length, scenes.reduce((n,s)=>n+(s.widths??widths).length,0) + authWidths.length * 2);
     assert.deepEqual(errors, []);
     assert.deepEqual(external, []);
     assert.deepEqual(interceptionFailures, []);
