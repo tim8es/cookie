@@ -1,0 +1,96 @@
+name: F1 public booking navigation (#222)
+
+on:
+  pull_request:
+    branches:
+      - integration/f1-policy-availability-day-metrics-on-571
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  positive-public-booking:
+    if: github.head_ref == 'test/f1-public-acceptance-on-574'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "26"
+      - name: Verify exact product tree and build runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD^)" = 908d13d66ac52c6a23990ca8abe37b2adcaa9a0c
+          git diff --exit-code 908d13d66ac52c6a23990ca8abe37b2adcaa9a0c HEAD -- . ':!apps/web/scripts/booking-policy-browser-smoke.mjs' ':!tests/local-booking/journey.py' ':!tests/local-booking/run.sh' ':!.github/workflows/f1-public-booking-navigation.yml' ':!.github/workflows/f1-public-slot-conflict.yml'
+          bash scripts/ci/f1-gates.sh install
+          pnpm build:runtime
+      - name: Prepare isolated tools (no project dependency changes)
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/kuki-public-booking-tools"
+          mkdir -m 700 "$tools"
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --save-exact @sparticuz/chromium@140.0.0
+          python -m pip install --disable-pip-version-check --target "$tools/mail-test" playwright==1.55.0 aiosmtpd==1.4.6
+          test "$(id -u)" -ne 0
+          test -x /usr/lib/postgresql/16/bin/initdb
+          test -x /usr/lib/postgresql/16/bin/pg_ctl
+          /usr/lib/postgresql/16/bin/postgres --version
+          PYTHONPATH="$tools/mail-test" python -c 'import aiosmtpd, playwright.sync_api'
+      - name: Ordinary public route navigation on disposable loopback PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tools="$RUNNER_TEMP/kuki-public-booking-tools"
+          log=$(mktemp "$RUNNER_TEMP/kuki-public-navigation-log.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          status=0
+          KUKI_PUBLIC_NAVIGATION_ONLY=1 KUKI_TEST_TOOLS_DIR="$tools" KUKI_TEST_PG_BIN=/usr/lib/postgresql/16/bin \
+            bash tests/local-booking/run.sh >"$log" 2>&1 || status=$?
+          python - "$log" <<'PY'
+          import re, sys
+          markers = {
+              "STAGE public-navigation-clean-context", "STAGE public-navigation-reload",
+              "STAGE public-navigation-back", "STAGE public-navigation-forward",
+              "CHECK public-direct-catalog-and-slots", "CHECK public-reload-catalog-and-slots",
+              "CHECK public-back-catalog-and-slots", "CHECK public-forward-and-return",
+              "PASS #222 ordinary public navigation and fresh slots; no booking POST",
+              "PASS #222 navigation leaves Booking table empty",
+          }
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as source:
+              for raw in source:
+                  line = raw.strip()
+                  if line in markers:
+                      print(line)
+                  elif re.fullmatch(r'File "[^"]*/tests/local-booking/journey\.py", line \d+, in [a-zA-Z_<>]+', line):
+                      print("DIAG journey.py line=" + re.search(r'line (\d+)', line)[1])
+                  elif re.match(r'^(?:playwright\._impl\._errors\.)?(TimeoutError|AssertionError|RuntimeError|CalledProcessError)(?::|$)', line):
+                      print("DIAG exception=" + re.match(r'^(?:playwright\._impl\._errors\.)?(\w+)', line)[1])
+          PY
+          test "$status" -eq 0
+          for marker in \
+            'CHECK public-direct-catalog-and-slots' \
+            'CHECK public-reload-catalog-and-slots' \
+            'CHECK public-back-catalog-and-slots' \
+            'CHECK public-forward-and-return' \
+            'PASS #222 ordinary public navigation and fresh slots; no booking POST' \
+            'PASS #222 navigation leaves Booking table empty'; do
+            grep -Fxq "$marker" "$log"
+          done
