@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 1e87e846d4c73f58bde6bbfe3fc2ff893676569c
+          test "$(git rev-parse HEAD~2)" = 1e87e846d4c73f58bde6bbfe3fc2ff893676569c
           test -z "$(git status --porcelain)"
           git diff --exit-code 1e87e846d4c73f58bde6bbfe3fc2ff893676569c HEAD -- . ':!.github/workflows/f1-chromium-startup-stress-evidence.yml'
           test "$(git hash-object scripts/f1-chromium-stress.mjs)" = 74edc48aa0117b58ece3b7b02bcda893434543f4
@@ -76,8 +76,15 @@ jobs:
           raise SystemExit(1 if remaining else 0)
           PY
           if [[ "$cleanup" == 0 ]]; then
-            rmdir "$TMPDIR"
-            echo "PASS #164 private diagnostic profiles removed; no residual profile-bound processes"
+            # Chrome may leave non-profile temporary entries. Report them
+            # separately; do not confuse an empty-profile check with an
+            # empty TMPDIR check. Remove only this mktemp-owned directory.
+            printf 'CHECK #164 other temporary entries: %s\n' "$(find "$TMPDIR" -mindepth 1 -maxdepth 1 -printf '.' | wc -c)"
+            test "$(dirname "$TMPDIR")" = "$RUNNER_TEMP"
+            [[ "$(basename "$TMPDIR")" == kuki-164.* && -d "$TMPDIR" && ! -L "$TMPDIR" ]]
+            rm -rf -- "$TMPDIR"
+            test ! -e "$TMPDIR"
+            echo "PASS #164 private diagnostic profiles and temporary directory removed; no residual profile-bound processes"
           fi
           test "$status" = 0
           test "$cleanup" = 0
