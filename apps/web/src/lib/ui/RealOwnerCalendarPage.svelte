@@ -826,6 +826,18 @@
       white-space: nowrap;
     }
   }
+  /* Month also has a two-row toolbar at tablet widths. Its native
+     Segment targets must retain the same minimum size as on mobile
+     and desktop, without changing the already accepted Day layout. */
+  @media (min-width: 601px) and (max-width: 1099px) {
+    .owner-calendar-is-month .calendar-toolbar :global(.rhythm-segment[data-component="Segment"] > button[data-slot="button"]) {
+      box-sizing: border-box;
+      min-width: 44px;
+      min-height: 44px;
+      min-block-size: 44px;
+      height: auto;
+    }
+  }
   /* Do not interpolate responsive control geometry (Button uses transition-all).
      Keep color/focus feedback, including while entering or leaving mobile Day. */
   :is(.owner-calendar-is-day, .owner-calendar-is-month) .calendar-toolbar :global(button[data-slot="button"]),
