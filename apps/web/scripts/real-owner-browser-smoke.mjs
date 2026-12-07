@@ -533,6 +533,13 @@ async function captureRealVisual(cdp, key, metricStorageKey) {
             staff:row.querySelector(".rhythm-copy small")?.textContent.trim(),
             status:row.querySelector(".rhythm-copy small:last-child")?.textContent.trim(),
             bounds:box(row),visible:row.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}),
+            name:row.getAttribute("aria-label"),
+            compactCopy:(()=>{
+              const copy=row.querySelector(".rhythm-copy"),staff=copy.querySelector("small"),status=copy.querySelector("small:last-child");
+              return {staff:box(staff),status:box(status),copy:box(copy),
+                fontSize:getComputedStyle(staff).fontSize,staffVisible:staff.checkVisibility(),statusVisible:status.checkVisibility(),
+                fits:copy.scrollWidth<=copy.clientWidth+1};
+            })(),
             nativeAction:row.matches("button[type=button]:not(:disabled)")&&row.tabIndex===0&&
               !row.querySelector("button,a,input,select,textarea,[tabindex],[contenteditable]")&&
               row.getAttribute("aria-label")?.startsWith("Открыть запись: "),
@@ -658,6 +665,18 @@ async function captureRealVisual(cdp, key, metricStorageKey) {
         assert.ok(g.rows.every(r=>r.nativeAction&&r.separators===1&&r.wordsFit&&r.hit&&
           r.bounds.height>=44&&r.bounds.bottom<=g.navTop+0.5),
           "B-04 compact row must be a single reachable action, with intact words and no navigation overlap: "+JSON.stringify(g));
+        const expectedTimes=dayFixture.visits.map(v=>new Intl.DateTimeFormat("ru-RU",{
+          timeZone:dayFixture.timeZone,hour:"2-digit",minute:"2-digit",hourCycle:"h23",timeZoneName:"shortOffset"
+        }).format(new Date(dayFixture.date+"T"+v.time+":00+03:00")));
+        assert.deepEqual(g.rows.map(r=>r.time),expectedTimes,"B-04 must retain exact authorized time including GMT offset");
+        assert.ok(g.rows.every(r=>r.name==="Открыть запись: "+[r.service,r.time,r.staff,r.status].join(", ")&&
+          r.bounds.width>=44&&r.bounds.height>=44&&r.bounds.height<74.921875&&
+          r.compactCopy.fontSize==="11px"&&r.compactCopy.staffVisible&&r.compactCopy.statusVisible&&r.compactCopy.fits&&
+          Math.abs(r.compactCopy.staff.top-r.compactCopy.status.top)<=1&&
+          r.compactCopy.staff.right<=r.compactCopy.status.left+1&&r.compactCopy.status.right<=r.compactCopy.copy.right+1),
+          "B-04 compact inspector must keep both real supporting fields visible in one line for this fixture, with exact accessible name: "+JSON.stringify(g.rows));
+        assert.ok(g.panel.height<291.765625,"B-04 inspector must reduce height from exact #587 baseline");
+        console.log("B04_INSPECTOR_COMPACT "+JSON.stringify({width,panel:g.panel,rows:g.rows}));
         console.log("B04_DAY_GEOMETRY "+JSON.stringify({width,geometry:g}));
       }
       if (key === "B-06-service-directory" && width === 320) {
