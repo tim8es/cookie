@@ -159,6 +159,99 @@ with smtplib.SMTP('127.0.0.1',{smtp_port},timeout=5) as smtp:
             link=owner.evaluate("navigator.clipboard.readText()")
             assert link==link_input.input_value() and urlsplit(link).path.startswith("/book/")
             publication_id=urlsplit(link).path.rsplit("/",1)[1]
+            # Two independent, ordinary customers hold the same reviewed slot.
+            # Confirm the first before the second to make the stale review
+            # deterministic. No request rewriting, interception or fixture booking.
+            if os.environ.get("KUKI_PUBLIC_SLOT_CONFLICT_ONLY") == "1":
+                public_path="/v1/public/booking/"+publication_id
+                initial="2090-03-01T09:00:00.000Z"
+                alternative="2090-03-01T09:30:00.000Z"
+                posts=[]
+                def ready_customer(label):
+                    context=browser.new_context(locale="ru-RU",timezone_id="UTC",device_scale_factor=1,color_scheme="light",viewport={"width":375,"height":812})
+                    assert not context.cookies()
+                    page=context.new_page()
+                    page.set_default_timeout(12000)
+                    page.on("request",lambda req: posts.append(label) if req.method=="POST" and urlsplit(req.url).path==public_path+"/book" else None)
+                    def click(text):
+                        page.get_by_role("button",name=text,exact=True).click()
+                    page.goto(link)
+                    page.get_by_role("heading",name="Synthetic salon A",exact=True).wait_for()
+                    page.get_by_text("Цена: 100 ₽",exact=True).wait_for()
+                    page.get_by_label("Дата записи").fill("2090-03-01")
+                    click("Показать время")
+                    page.get_by_label("Доступное время").select_option(initial)
+                    click("Продолжить ко входу")
+                    address=secrets.token_hex(10)+"@example.invalid"
+                    password=secrets.token_urlsafe(32)
+                    click("Создать учётную запись")
+                    page.locator("#identity-email").fill(address)
+                    click("Отправить письмо для регистрации")
+                    msg=email.message_from_bytes(mail.messages.get(timeout=20))
+                    assert parseaddr(msg["To"])[1]==address
+                    target=urlsplit(re.search(r'https://[^\s]+',msg.get_payload(decode=True).decode()).group())
+                    assert target.hostname=="kuki.example.invalid" and target.path=="/register" and target.fragment.startswith("token=")
+                    page.goto(origin+target.path+"#"+target.fragment)
+                    page.locator("#registration-password").fill(password)
+                    click("Создать учётную запись")
+                    page.locator("#identity-email").fill(address)
+                    page.locator("#identity-password").fill(password)
+                    click("Войти по email")
+                    page.get_by_role("checkbox").check()
+                    click("Продолжить как клиент")
+                    page.get_by_role("heading",name="Подтверждение записи",exact=True).wait_for()
+                    assert page.locator("time").get_attribute("datetime")==initial
+                    assert page.get_by_role("button",name="Подтвердить запись",exact=True).is_enabled()
+                    return context,page
+                print("STAGE public-conflict-first-review",flush=True)
+                ctx1,first=ready_customer("first")
+                print("STAGE public-conflict-second-review",flush=True)
+                ctx2,second=ready_customer("second")
+                assert first.locator("time").get_attribute("datetime")==initial
+                assert second.locator("time").get_attribute("datetime")==initial
+                assert posts==[]
+                print("CHECK two-independent-reviewed-same-slot",flush=True)
+                print("STAGE public-conflict-first-confirm",flush=True)
+                with first.expect_response(lambda res: urlsplit(res.url).path==public_path+"/book" and res.request.method=="POST") as winner:
+                    first.get_by_role("button",name="Подтвердить запись",exact=True).click()
+                assert winner.value.status==201
+                receipt=winner.value.json()
+                assert receipt["status"]=="Confirmed" and receipt["priceKopecks"]=="10000"
+                booking=receipt["bookingId"]
+                assert str(uuid.UUID(booking))==booking
+                first.get_by_role("heading",name="Запись подтверждена",exact=True).wait_for()
+                first.get_by_text(booking,exact=True).wait_for()
+                print("CHECK first-client-confirmed-201",flush=True)
+                print("STAGE public-conflict-second-confirm",flush=True)
+                with second.expect_response(lambda res: urlsplit(res.url).path==public_path+"/slots" and res.request.method=="GET") as refreshed:
+                    with second.expect_response(lambda res: urlsplit(res.url).path==public_path+"/book" and res.request.method=="POST") as conflict:
+                        second.get_by_role("button",name="Подтвердить запись",exact=True).click()
+                assert conflict.value.status==409
+                assert refreshed.value.status==200
+                second.get_by_text("Доступность изменилась. Проверьте время.",exact=True).wait_for()
+                choices=second.get_by_label("Доступное время")
+                choices.locator('option[value="'+alternative+'"]').wait_for(state="attached")
+                assert choices.locator('option[value="'+initial+'"]').count()==0
+                assert choices.input_value()==""
+                assert second.get_by_role("heading",name="Запись подтверждена",exact=True).count()==0
+                assert second.get_by_role("button",name="Проверить выбор",exact=True).is_disabled()
+                print("CHECK second-client-409-fresh-slots",flush=True)
+                print("STAGE public-conflict-select-alternative",flush=True)
+                choices.select_option(alternative)
+                with second.expect_response(lambda res: urlsplit(res.url).path==public_path+"/slots" and res.request.method=="GET") as alternative_read:
+                    second.get_by_role("button",name="Проверить выбор",exact=True).click()
+                assert alternative_read.value.status==200
+                second.get_by_role("heading",name="Подтверждение записи",exact=True).wait_for()
+                assert second.locator("time").get_attribute("datetime")==alternative
+                assert second.get_by_role("button",name="Подтвердить запись",exact=True).is_enabled()
+                assert posts==["first","second"],"Only the two explicit confirmations may send Booking POST"
+                print("CHECK second-client-alternative-review-no-post",flush=True)
+                Path(os.environ["BOOKING_RESULT"]).write_text(booking+"\n")
+                print("PASS #222 public slot conflict and ordinary UI recovery",flush=True)
+                ctx1.close()
+                ctx2.close()
+                browser.close()
+                raise SystemExit(0)
             owner_token_response=urllib.request.Request(origin+"/v1/organizations/"+tenant+"/booking-link",method="GET",headers={"Authorization":"Bearer "+owner_token})
             with urllib.request.urlopen(owner_token_response) as response: assert response.status==200
             def api_json(path,token,method="GET",body=None,key=None):
