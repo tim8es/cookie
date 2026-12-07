@@ -618,6 +618,9 @@ async function captureRealVisual(cdp, key, metricStorageKey) {
             "B-04 flat mobile list must reduce height against exact #585 baseline");
         }
         const head=composition.dayPanelHead;
+        assert.ok(head?.toggle.computed.transitionProperty==="color, background-color, border-color, box-shadow"&&
+          !head.toggle.animations.some(a=>!["color","background-color","border-color","border-top-color","border-right-color","border-bottom-color","border-left-color","box-shadow"].includes(a.property)),
+          "B-04 timeline toggle must not interpolate geometry when switching between mobile and desktop: "+JSON.stringify(head?.toggle));
         assert.ok(head&&head.metaText==="Часовой пояс: "+dayFixture.timeZone+". Записей: "+dayFixture.visits.length+" (все статусы)."&&
           head.metaVisible&&head.metaFits&&head.toggleCount===1&&head.toggle.enabled&&head.toggle.visible&&head.toggle.tabIndex===0&&head.toggle.wordsFit,
           "B-04 panel-head must retain real metadata and the single native timeline disclosure: "+JSON.stringify(head));

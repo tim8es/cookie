@@ -835,7 +835,8 @@
   /* Do not interpolate responsive control geometry (Button uses transition-all).
      Keep color/focus feedback, including while entering or leaving mobile Day. */
   .owner-calendar-is-day .calendar-toolbar :global(button[data-slot="button"]),
-  .owner-calendar-is-day .calendar-date-strip :global(button[data-slot="button"]) {
+  .owner-calendar-is-day .calendar-date-strip :global(button[data-slot="button"]),
+  .owner-calendar-is-day .day-panel-content :global(.owner-timeline-toggle) {
     transition-property: color, background-color, border-color, box-shadow;
   }
   @media (max-width: 360px) {
@@ -908,7 +909,6 @@
       height: auto;
       font-size: 12px;
       padding-inline: 8px;
-      transition-property: color, background-color, border-color, box-shadow;
     }
     .owner-calendar-is-day .day-panel-content .calendar-content-main > .owner-calendar-groups {
       margin: 0;
