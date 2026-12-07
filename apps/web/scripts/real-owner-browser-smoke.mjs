@@ -1009,6 +1009,79 @@ async function waitForm(cdp, name) {
   await requireDom(cdp, name, "document.querySelector('.owner-form input') && document.querySelector('h1')");
 }
 
+// #304: exercise only the existing mounted-form same-key retry contract.
+// The actual POST commits in the dedicated CI database. A browser-only lost
+// response and subsequent synthetic conflict must not resolve uncertainty.
+// No reload persistence, new route, recovery namespace or authorization change.
+async function verifyMountedSetupRetry(cdp, pool, owner, kind) {
+  const contract = {
+    service: { suffix:"services", entity:"cookie_catalog.services", receipt:"cookie_catalog.service_create_receipts", id:"service_id", retry:"Повторить сохранение" },
+    location: { suffix:"locations", entity:"cookie_tenancy.locations", receipt:"cookie_tenancy.location_create_receipts", id:"location_id", retry:"Повторить создание" },
+    staff: { suffix:"staff", entity:"cookie_staff.staff_profiles", receipt:"cookie_staff.staff_create_receipts", id:"staff_id", retry:"Повторить сохранение" },
+  }[kind];
+  const endpoint="/v1/organizations/"+owner.tenantId+"/"+contract.suffix;
+  // Table/column names are fixed by the three test cases, never user input.
+  const snapshot=async()=> (await pool.query(
+    "SELECT (SELECT count(*)::int FROM "+contract.entity+" WHERE tenant_id=$1::uuid) AS entities,"+
+    "(SELECT count(*)::int FROM "+contract.receipt+" WHERE tenant_id=$1::uuid) AS receipts,"+
+    "(SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM "+contract.entity+" e WHERE e.tenant_id=$1::uuid) AS records",
+    [owner.tenantId])).rows[0];
+  const before=await snapshot();
+  const fields=await evaluate(cdp,"[...document.querySelectorAll('.owner-form input,.owner-form select')].map(e=>e.value)");
+  await evaluate(cdp,"(()=>{"+
+    "const original=window.fetch;const state={attempts:[],original};window.__kuki304Mounted=state;"+
+    "window.fetch=async(input,init)=>{"+
+      "if(init?.method!=='POST'||new URL(String(input),location.href).pathname!=="+JSON.stringify(endpoint)+")return original.call(window,input,init);"+
+      "const attempt={key:new Headers(init.headers).get('idempotency-key'),body:init.body};state.attempts.push(attempt);"+
+      "if(state.attempts.length===2){attempt.status=409;return Response.json({error:'idempotency-conflict'},{status:409});}"+
+      "const response=await original.call(window,input,init);attempt.status=response.status;"+
+      "if(response.status===201||response.status===200)attempt.id=(await response.clone().json())["+JSON.stringify(kind)+"]?.id;"+
+      "if(state.attempts.length===1&&response.status===201)throw new Error('synthetic lost setup response after commit');"+
+      "return response;};})()");
+  const attempts=()=>evaluate(cdp,"window.__kuki304Mounted.attempts");
+  const frozen="(()=>{const form=document.querySelector('.owner-form');if(!form)return false;const fields=[...form.querySelectorAll('input,select')];return fields.length>0&&fields.every(e=>e.disabled)&&form.querySelector('button[type=submit]')?.textContent.trim()==="+JSON.stringify(contract.retry)+"&&!form.querySelector('button[type=submit]').disabled&&!!document.querySelector('.alert-error')&&!document.querySelector('.alert-ok');})()";
+  const assertFrozen=async()=>{
+    await requireDom(cdp,"#304 "+kind+" mounted unresolved form",frozen);
+    assert.deepEqual(await evaluate(cdp,"[...document.querySelectorAll('.owner-form input,.owner-form select')].map(e=>e.value)"),fields);
+  };
+  try {
+    await submitValidForm(cdp,".owner-form");
+    await assertFrozen();
+    const first=await attempts();
+    assert.equal(first.length,1);
+    assert.equal(first[0].status,201);
+    assert.ok(first[0].id&&first[0].key&&first[0].body);
+    const committed=await snapshot();
+    assert.equal(committed.entities,before.entities+1);
+    assert.equal(committed.receipts,before.receipts+1);
+    const receipt=await pool.query(
+      "SELECT "+contract.id+"::text AS id FROM "+contract.receipt+
+      " WHERE tenant_id=$1::uuid AND actor_identity_id=$2::uuid AND idempotency_key=$3",
+      [owner.tenantId,owner.identityId,first[0].key]);
+    assert.deepEqual(receipt.rows,[{id:first[0].id}]);
+    assert.ok(committed.records.some(row=>row.id===first[0].id));
+    // A later synthetic conflict does not prove the first commit failed.
+    await button(cdp,contract.retry);
+    await poll("#304 "+kind+" second response",async()=> (await attempts()).length===2);
+    await assertFrozen();
+    assert.ok(JSON.stringify(await snapshot())===JSON.stringify(committed));
+    await button(cdp,contract.retry);
+    await requireDom(cdp,"#304 "+kind+" confirmed same-key replay",
+      "document.querySelector('.alert-ok') && !document.querySelector('.alert-error') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    const final=await attempts();
+    assert.equal(final.length,3);
+    assert.deepEqual(final.map(a=>a.status),[201,409,200]);
+    assert.equal(new Set(final.map(a=>a.key)).size,1);
+    assert.equal(new Set(final.map(a=>a.body)).size,1);
+    assert.equal(final[2].id,first[0].id);
+    assert.ok(JSON.stringify(await snapshot())===JSON.stringify(committed),"Same-key replay must preserve committed entity and receipt");
+    assert.equal(await evaluate(cdp,"localStorage.length + sessionStorage.length"),0);
+    console.log("PASS #304 mounted "+kind+": real 201 lost, later synthetic 409 remains unresolved, same key/body 200 resolves exact ID, one entity and receipt");
+  } finally {
+    await evaluate(cdp,"(()=>{const state=window.__kuki304Mounted;if(state){window.fetch=state.original;delete window.__kuki304Mounted;}})()");
+  }
+}
+
 async function assertStored(pool, owner, locationId) {
   const result = await pool.query(
     `SELECT
@@ -1605,7 +1678,7 @@ async function main() {
     // Enter the business inputs explicitly, including the new buffer.
     await evaluate(cdp, "(() => {const n=document.querySelectorAll('.owner-form input[type=number]');n[0].value='45';n[0].dispatchEvent(new Event('input',{bubbles:true}));n[1].value='1200';n[1].dispatchEvent(new Event('input',{bubbles:true}));})()");
     await fill(cdp, ".owner-form input[name=post-service-buffer-minutes]", "15");
-    await submitValidForm(cdp, ".owner-form");
+    await verifyMountedSetupRetry(cdp, pool, owner, "service");
     await requireDom(cdp, "persisted service renders",
       "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Service') && document.querySelector('.list-items')?.innerText.includes('Буфер: 15 мин') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
     const serviceReadsBeforeFilter = responses.filter(r=>r.path.endsWith("/services")).length;
@@ -1674,7 +1747,7 @@ async function main() {
     await requireDom(cdp, "invalid location timezone retains input", "document.querySelector('.alert-error')?.innerText.includes('IANA') && document.querySelectorAll('.owner-form input')[1]?.value==='Invalid/Timezone'");
     assert.equal(responses.filter(r=>r.path.endsWith("/locations")).length,requestsBeforeInvalidLocation,"Invalid timezone must not send a create request");
     await fill(cdp, ".owner-form input[placeholder='Europe/Moscow']", BRANCH_ZONE);
-    await submitValidForm(cdp, ".owner-form");
+    await verifyMountedSetupRetry(cdp, pool, owner, "location");
     await requireDom(cdp, "browser-created branch saved",
       "document.querySelector('.list-items')?.innerText.includes(" + JSON.stringify(BRANCH_NAME) + ") && !document.querySelector('.owner-form button[type=submit]')?.disabled");
     const locationId = await assertBranch(pool, owner);
@@ -1732,7 +1805,7 @@ async function main() {
     assert.equal(await evaluate(cdp, "document.querySelector('.owner-form select').value"), locationId);
     await fill(cdp, ".owner-form input:nth-of-type(1)", "Synthetic E2E Staff");
     await evaluate(cdp, "(() => {const n=document.querySelectorAll('.owner-form input');n[0].value='Synthetic E2E Staff';n[0].dispatchEvent(new Event('input',{bubbles:true}));n[1].value='Stylist';n[1].dispatchEvent(new Event('input',{bubbles:true}));})()");
-    await submitValidForm(cdp, ".owner-form");
+    await verifyMountedSetupRetry(cdp, pool, owner, "staff");
     await requireDom(cdp, "persisted staff renders",
       "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Staff') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
     const staffReadsBeforeFilter = responses.filter(r=>r.path.endsWith("/staff")||r.path.endsWith("/services")).length;
