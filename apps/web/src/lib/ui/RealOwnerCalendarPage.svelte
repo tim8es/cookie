@@ -424,7 +424,10 @@
     {#if days !== 1 && !monthMode && !loading && !expired && data.days === days && data.locationId === branchId && data.localDate === date}
       {@render calendarMetrics(data)}
     {/if}
-    <p>Часовой пояс: {data.timeZone}. Записей: {data.entries.length} (все статусы).</p>
+    <div class="day-panel-content">
+    <div class="panel-head day-panel-head">
+      <p>Часовой пояс: {data.timeZone}. Записей: {data.entries.length} (все статусы).</p>
+    </div>
     <div class="calendar-content-split" class:day-with-rail={days !== 1 && data.days === days && !monthMode && data.locationId === branchId && data.localDate === date && !loading && !expired}>
       <div class="calendar-content-main">
       {#if data.days === 1 && data.rangeStartAt && data.rangeEndAt && (data.entries.length || publishedShifts.length)}
@@ -516,6 +519,7 @@
         {@render calendarInspector(data)}
       {/if}
     </div>
+    </div>
     <p class="owner-form-note">Стоимость сохранена при бронировании. Названия услуг и мастеров — из текущего справочника.</p>
   {/if}
     </div>
@@ -527,7 +531,8 @@
 
 <style>
   .calendar-content-split, .calendar-content-main,
-  .calendar-day-layout, .calendar-day-card { display: contents; }
+  .calendar-day-layout, .calendar-day-card,
+  .day-panel-content, .day-panel-head { display: contents; }
   /* Day only: the calendar card and inspector are siblings, as in RC9.4.
      Week/month keep their existing card and layout. */
   .owner-calendar-is-day .calendar-day-layout {
@@ -850,8 +855,63 @@
       --day-card-inline-inset: 21px;
       padding-inline: var(--day-card-inline-inset);
     }
-    .owner-calendar-is-day .owner-calendar-groups {
+    /* RC9.4 calendar() line 1190: panel-head immediately precedes the
+       mobile list; original mobile padding 16px (lines 5, 83), one
+       bottom separator (line 3). Keep real metadata and the existing
+       native timeline disclosure in that same header row. The contents
+       wrappers preserve desktop/Week DOM order and grid placement. */
+    .owner-calendar-is-day .day-panel-content {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) max-content;
+      align-items: start;
       margin-inline: calc(-1 * var(--day-card-inline-inset));
+    }
+    .owner-calendar-is-day .day-panel-content::before {
+      content: "";
+      grid-area: 1 / 1 / 2 / -1;
+      align-self: stretch;
+      border-bottom: 1px solid var(--rhythm-line);
+      pointer-events: none;
+    }
+    .owner-calendar-is-day .day-panel-head {
+      display: block;
+      grid-area: 1 / 1;
+      align-self: center;
+      min-width: 0;
+      padding: 16px 4px 16px 16px;
+    }
+    .owner-calendar-is-day .day-panel-head p {
+      margin: 0;
+      font-size: 11px;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+    .owner-calendar-is-day .day-panel-content:not(:has(:global(.owner-timeline-toggle))) .day-panel-head {
+      grid-column: 1 / -1;
+      padding-inline: 16px;
+    }
+    .owner-calendar-is-day .day-panel-content .calendar-content-main > :global(*) {
+      grid-column: 1 / -1;
+      min-width: 0;
+      margin-inline: var(--day-card-inline-inset);
+    }
+    .owner-calendar-is-day .day-panel-content .calendar-content-main > :global(button) {
+      justify-self: start;
+    }
+    .owner-calendar-is-day .day-panel-content .calendar-content-main > :global(.owner-timeline-toggle) {
+      grid-area: 1 / 2;
+      align-self: center;
+      justify-self: end;
+      margin: 16px 16px 16px 0;
+      min-height: 44px;
+      min-width: 44px;
+      height: auto;
+      font-size: 12px;
+      padding-inline: 8px;
+      transition-property: color, background-color, border-color, box-shadow;
+    }
+    .owner-calendar-is-day .day-panel-content .calendar-content-main > .owner-calendar-groups {
+      margin: 0;
       gap: 0;
     }
     .owner-calendar-is-day .owner-calendar-group {
