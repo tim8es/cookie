@@ -212,7 +212,8 @@ with smtplib.SMTP('127.0.0.1',{smtp_port},timeout=5) as smtp:
             # Two independent, ordinary customers hold the same reviewed slot.
             # Confirm the first before the second to make the stale review
             # deterministic. No request rewriting, interception or fixture booking.
-            if os.environ.get("KUKI_PUBLIC_SLOT_CONFLICT_ONLY") == "1":
+            lifecycle_only = os.environ.get("KUKI_PUBLIC_LIFECYCLE_ONLY") == "1"
+            if os.environ.get("KUKI_PUBLIC_SLOT_CONFLICT_ONLY") == "1" or lifecycle_only:
                 public_path="/v1/public/booking/"+publication_id
                 initial="2090-03-01T09:00:00.000Z"
                 alternative="2090-03-01T09:30:00.000Z"
@@ -253,6 +254,145 @@ with smtplib.SMTP('127.0.0.1',{smtp_port},timeout=5) as smtp:
                     assert page.locator("time").get_attribute("datetime")==initial
                     assert page.get_by_role("button",name="Подтвердить запись",exact=True).is_enabled()
                     return context,page
+                if lifecycle_only:
+                    # Same ordinary signup and public confirmation as the verified
+                    # conflict journey, but a single customer follows their own ID.
+                    print("STAGE public-lifecycle-baseline",flush=True)
+                    observer=browser.new_context(locale="ru-RU",timezone_id="UTC",device_scale_factor=1,color_scheme="light",viewport={"width":375,"height":812})
+                    availability=observer.new_page()
+                    availability.set_default_timeout(12000)
+                    observer_posts=[]
+                    availability.on("request",lambda req: observer_posts.append(1) if req.method=="POST" and urlsplit(req.url).path==public_path+"/book" else None)
+                    def public_slots():
+                        availability.goto(link)
+                        availability.get_by_role("heading",name="Synthetic salon A",exact=True).wait_for()
+                        availability.get_by_text("Цена: 100 ₽",exact=True).wait_for()
+                        assert availability.get_by_label("Услуга и мастер").locator("option:checked").inner_text()=="Synthetic service · Synthetic staff"
+                        availability.get_by_label("Дата записи").fill("2090-03-01")
+                        with availability.expect_response(lambda res: urlsplit(res.url).path==public_path+"/slots" and res.request.method=="GET") as result:
+                            availability.get_by_role("button",name="Показать время",exact=True).click()
+                        assert result.value.status==200
+                        actual={slot["startAt"] for slot in result.value.json()}
+                        choices=availability.get_by_label("Доступное время")
+                        choices.wait_for()
+                        rendered=set(choices.locator("option").evaluate_all("(items)=>items.map(item=>item.value).filter(Boolean)"))
+                        assert rendered==actual
+                        return actual
+                    baseline=public_slots()
+                    assert {initial,alternative}.issubset(baseline)
+                    def database_rows():
+                        # Read-only check against the disposable loopback DB.
+                        result=subprocess.run(["node","--input-type=module","-e", """
+import pg from 'pg';
+const pool = new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
+try {
+  const result = await pool.query("SELECT id::text,tenant_id::text,customer_id::text,service_id::text,staff_id::text,location_id::text,start_at,status,price_kopecks_snapshot::text AS price FROM cookie_booking.bookings ORDER BY id");
+  console.log(JSON.stringify(result.rows));
+} finally { await pool.end(); }
+"""],cwd=repo,env=env,capture_output=True,text=True,check=True)
+                        return json.loads(result.stdout)
+                    assert database_rows()==[]
+                    print("STAGE public-lifecycle-create",flush=True)
+                    ctx,customer=ready_customer("lifecycle")
+                    with customer.expect_response(lambda res: urlsplit(res.url).path==public_path+"/book" and res.request.method=="POST") as created:
+                        customer.get_by_role("button",name="Подтвердить запись",exact=True).click()
+                    assert created.value.status==201
+                    receipt=created.value.json()
+                    booking=receipt["bookingId"]
+                    assert str(uuid.UUID(booking))==booking and receipt["status"]=="Confirmed" and receipt["priceKopecks"]=="10000"
+                    customer.get_by_role("heading",name="Запись подтверждена",exact=True).wait_for()
+                    customer.get_by_text(booking,exact=True).wait_for()
+                    rows=database_rows()
+                    assert len(rows)==1
+                    original=rows[0]
+                    assert original["id"]==booking and original["tenant_id"]==tenant and original["service_id"]==service_id and original["staff_id"]==staff_id and original["location_id"]==loc and original["start_at"]==initial and original["status"]=="Confirmed" and original["price"]=="10000" and original["customer_id"]
+                    after_create=public_slots()
+                    assert initial not in after_create and alternative in after_create and after_create.issubset(baseline)
+                    print("CHECK lifecycle-public-create-and-occupied-original",flush=True)
+                    print("STAGE public-lifecycle-history",flush=True)
+                    customer.get_by_role("link",name="Мои записи",exact=True).click()
+                    customer.locator('.identity-organization-list button, .customer-history li').first.wait_for()
+                    chooser=customer.locator('.identity-organization-list button')
+                    if chooser.count(): chooser.first.click()
+                    record=customer.locator('.customer-history li[data-booking-id="'+booking+'"]')
+                    def check_history(start,status):
+                        record.wait_for()
+                        assert record.count()==1
+                        record.get_by_text(status,exact=True).wait_for()
+                        record.locator('time[datetime="'+start+'"]').wait_for()
+                        assert booking in record.locator('.history-id').inner_text()
+                    check_history(initial,"Подтверждена")
+                    # Keep the independent owner calendar open across both mutations.
+                    owner.goto(origin+"/calendar")
+                    calendar=owner.locator('.owner-calendar')
+                    if not calendar.is_visible():
+                        owner.get_by_role("button",name="Я представляю бизнес",exact=True).click()
+                        owner.get_by_role("button",name=re.compile("Synthetic salon A")).first.click()
+                    calendar.wait_for()
+                    calendar.locator('.calendar-toolbar select').select_option(loc)
+                    calendar.locator('.calendar-toolbar input[type=date]').fill("2090-03-01")
+                    calendar.locator('.calendar-toolbar input[type=date]').dispatch_event("change")
+                    owner_card=calendar.locator('.owner-calendar-groups .owner-booking-detail[data-booking-id="'+booking+'"]')
+                    def check_calendar(time,status,refresh=False):
+                        if refresh:
+                            with owner.expect_response(lambda res: urlsplit(res.url).path=="/v1/organizations/"+tenant+"/owner-calendar" and res.request.method=="GET") as result:
+                                owner.get_by_role("button",name="Обновить",exact=True).click()
+                            assert result.value.status==200
+                        owner_card.wait_for()
+                        assert owner_card.count()==1
+                        owner_card.get_by_text(status,exact=True).wait_for()
+                        owner_card.locator('.day-visit-interval').filter(has_text=re.compile(time+r"\s+—")).wait_for()
+                    check_calendar("09:00","Подтверждена")
+                    print("CHECK lifecycle-same-id-in-history-and-owner-calendar",flush=True)
+                    mutation_paths=[]
+                    move_path="/v1/organizations/"+tenant+"/staging-customer-reschedule/"+booking
+                    cancel_path="/v1/organizations/"+tenant+"/staging-customer-cancellation/"+booking
+                    customer.on("request",lambda req: mutation_paths.append(urlsplit(req.url).path) if req.method=="POST" and ("/staging-customer-reschedule/" in urlsplit(req.url).path or "/staging-customer-cancellation/" in urlsplit(req.url).path or urlsplit(req.url).path.endswith("/staging-customer-bookings")) else None)
+                    def open_record():
+                        trigger=record.locator('button[aria-expanded]')
+                        trigger.wait_for()
+                        if trigger.get_attribute("aria-expanded")=="false": trigger.click()
+                        record.locator('.history-detail:not([hidden])').wait_for()
+                    print("STAGE public-lifecycle-move",flush=True)
+                    open_record()
+                    with customer.expect_response(lambda res: urlsplit(res.url).path==move_path+"/slots" and res.request.method=="GET") as available_move:
+                        record.get_by_role("button",name="Перенести запись",exact=True).click()
+                    assert available_move.value.status==200
+                    assert record.locator('input[type=date]').input_value()=="2090-03-01"
+                    record.locator('select').select_option(alternative)
+                    record.get_by_role("button",name="Проверить новое время",exact=True).click()
+                    assert mutation_paths==[] and database_rows()==[original]
+                    with customer.expect_response(lambda res: urlsplit(res.url).path==move_path and res.request.method=="POST") as moved:
+                        record.get_by_role("button",name="Подтвердить перенос",exact=True).click()
+                    assert moved.value.status==200 and moved.value.request.post_data_json=={"newStartAt":alternative}
+                    customer.get_by_text(re.compile("^Перенос подтверждён сервером")).wait_for()
+                    check_history(alternative,"Подтверждена")
+                    expected_moved=dict(original,start_at=alternative)
+                    assert database_rows()==[expected_moved]
+                    after_move=public_slots()
+                    assert initial in after_move and alternative not in after_move and after_move.issubset(baseline)
+                    check_calendar("09:30","Подтверждена",refresh=True)
+                    assert mutation_paths==[move_path]
+                    print("CHECK lifecycle-move-same-id-and-public-slot-swap",flush=True)
+                    print("STAGE public-lifecycle-cancel",flush=True)
+                    open_record()
+                    record.get_by_role("button",name="Отменить запись",exact=True).click()
+                    assert mutation_paths==[move_path] and database_rows()==[expected_moved]
+                    with customer.expect_response(lambda res: urlsplit(res.url).path==cancel_path and res.request.method=="POST") as cancelled:
+                        record.get_by_role("button",name="Подтвердить отмену",exact=True).click()
+                    assert cancelled.value.status==200
+                    customer.get_by_text(re.compile("^Запись отменена сервером")).wait_for()
+                    check_history(alternative,"Отменена клиентом")
+                    assert database_rows()==[dict(expected_moved,status="CancelledByClient")]
+                    assert public_slots()==baseline
+                    check_calendar("09:30","Отменена клиентом",refresh=True)
+                    assert posts==["lifecycle"] and mutation_paths==[move_path,cancel_path] and observer_posts==[]
+                    print("CHECK lifecycle-cancel-same-id-calendar-and-public-slots-restored",flush=True)
+                    print("PASS #222 public UI create-history-move-cancel with one durable cancelled Booking",flush=True)
+                    observer.close()
+                    ctx.close()
+                    browser.close()
+                    raise SystemExit(0)
                 print("STAGE public-conflict-first-review",flush=True)
                 ctx1,first=ready_customer("first")
                 print("STAGE public-conflict-second-review",flush=True)
