@@ -1,0 +1,54 @@
+name: F1 supervised synthetic worker evidence (#203)
+
+on:
+  pull_request:
+    branches:
+      - test/f1-311-launcher-cold-restore-on-583
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  supervised-synthetic-worker:
+    if: github.head_ref == 'test/f1-203-supervised-synthetic-worker-on-584'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: "true"
+      TEST_DATABASE_URL: postgresql://cookie_ci:cookie_ci@127.0.0.1:5432/cookie_ci
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "26"
+      - name: Guard exact base and test-only tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 56a515c75de2f8addd991a813f94de3aaac7068c
+          test -z "$(git status --porcelain)"
+          test ! -e dist
+          git diff --exit-code 56a515c75de2f8addd991a813f94de3aaac7068c HEAD -- . ':!.github/workflows/f1-supervised-synthetic-worker-evidence.yml' ':!scripts/ci-supervised-synthetic-worker.mjs'
+          git rev-parse HEAD
+      - name: Install locked fixture dependencies
+        run: bash scripts/ci/f1-gates.sh install
+      - name: Build existing compiled application image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="cookie-ci-worker:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker build --target api -f docker/Dockerfile -t "$image" .
+          printf 'KUKI_CI_WORKER_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
+      - name: Verify Docker-supervised lifecycle with dedicated PostgreSQL
+        run: node --import tsx scripts/ci-supervised-synthetic-worker.mjs
