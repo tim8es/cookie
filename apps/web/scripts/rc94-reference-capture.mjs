@@ -157,7 +157,14 @@ async function main() {
             await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
           }
           const box=node=>{const {left,top,right,bottom,width,height}=node.getBoundingClientRect();return {left,top,right,bottom,width,height}};
+          const toolbar=panel ? document.querySelector(".day-split .toolbar") : null;
+          const dates=panel ? document.querySelector(".day-split .datebar") : null;
+          const header=panel ? document.querySelector(".rc9-page-header") : null;
           const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),panelScroll:panel.scrollTop,
+            topControls:{header:header?box(header):null,toolbar:toolbar?box(toolbar):null,dateStrip:dates?box(dates):null,
+              dateStripClient:dates?.clientWidth,dateStripScroll:dates?.scrollWidth},
+            documentGeometry:{usable:document.documentElement.clientWidth,document:document.documentElement.scrollWidth,body:document.body.scrollWidth,
+              bodyMinWidth:getComputedStyle(document.body).minWidth},
             rows:[...panel.querySelectorAll(".inspector-row")].map(row=>({
               time:row.querySelector(".mono")?.textContent.trim(),
               customer:row.querySelector("span b")?.textContent.trim(),
