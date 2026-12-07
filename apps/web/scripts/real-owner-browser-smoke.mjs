@@ -261,6 +261,47 @@ async function checkAuthCapture(cdp, key, width) {
   return geometry;
 }
 
+// Day-only regression: compare document and body to usable layout width,
+ // not nominal innerWidth (which includes a classic vertical scrollbar).
+async function measureB04Document(cdp, width, probeLegacy = false) {
+  const geometry=await evaluate(cdp,`(()=>{
+    const root=document.documentElement,body=document.body;
+    const measure=()=>({innerWidth,usable:root.clientWidth,document:root.scrollWidth,
+      body:body.scrollWidth,bodyWidth:body.getBoundingClientRect().width,
+      bodyMinWidth:getComputedStyle(body).minWidth,scrollX});
+    const fixed=measure();
+    let legacy=null;
+    if(${JSON.stringify(probeLegacy)} && fixed.usable<320){
+      // Reproduce only the previous computed min-width, without changing
+      // fixture, route or controls; restore the style before taking any PNG.
+      const previous=body.style.getPropertyValue("min-width");
+      const priority=body.style.getPropertyPriority("min-width");
+      try{body.style.setProperty("min-width","320px");legacy=measure();}
+      finally{
+        if(previous)body.style.setProperty("min-width",previous,priority);
+        else body.style.removeProperty("min-width");
+      }
+      window.scrollTo(0,scrollY);
+    }
+    return {fixed,legacy,restored:measure()};
+  })()`);
+  console.log("B04_DOCUMENT_WIDTH "+JSON.stringify({width,geometry}));
+  for(const m of [geometry.fixed,geometry.restored]){
+    assert.ok(m.document<=m.usable+1&&m.body<=m.usable+1&&Math.abs(m.scrollX)<=1,
+      "B-04 day document exceeds usable clientWidth: "+JSON.stringify(m));
+  }
+  if(width===320&&geometry.fixed.usable<320){
+    assert.equal(geometry.fixed.bodyMinWidth,"0px");
+    if(probeLegacy){
+      assert.equal(geometry.legacy?.bodyMinWidth,"320px");
+      assert.ok(geometry.legacy.document>geometry.legacy.usable+1&&
+        geometry.legacy.bodyWidth>geometry.legacy.usable+1,
+        "B-04 legacy min-width must reproduce the document overflow: "+JSON.stringify(geometry));
+    }
+  }
+  return geometry;
+}
+
 async function captureRealVisual(cdp, key) {
   assert.ok(Object.hasOwn(visualStates,key),"Unknown visual evidence state");
   const previous = await evaluate(cdp,"({width:innerWidth,height:innerHeight,x:scrollX,y:scrollY})");
@@ -282,6 +323,7 @@ async function captureRealVisual(cdp, key) {
           document.querySelectorAll(".day-visits-list [data-component=VisitRow]").length===3 &&
           !document.querySelector("dialog[open]")`);
       }
+      const documentGeometry=key==="B-04-day-visits" ? await measureB04Document(cdp,width,width===320) : undefined;
       const measure = anchor => evaluate(cdp,`(async()=>{
         window.scrollTo(0,0);
         const label = ({
@@ -324,7 +366,23 @@ async function captureRealVisual(cdp, key) {
         const dayLayout=panel?.closest(".calendar-day-layout");
         const calendarCard=dayLayout?.querySelector(":scope > .calendar-day-card");
         const inspector=dayLayout?.querySelector(":scope > .calendar-inspector");
+        const toolbar=calendarCard?.querySelector(".calendar-toolbar");
+        const dateStrip=calendarCard?.querySelector(".rhythm-date-strip");
+        const segment=toolbar?.querySelector('[data-component="Segment"]');
+        const move=toolbar?.querySelector(".calendar-move");
+        const control=node=>({name:node.getAttribute("aria-label")||node.labels?.[0]?.textContent.trim()||node.textContent.trim(),
+          bounds:box(node),enabled:!node.disabled,tabIndex:node.tabIndex,visible:node.checkVisibility(),
+          wordsFit:node.matches("button")?wordsFit(node):true});
         const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),navTop,
+          topControls:{
+            header:box(document.querySelector('[data-component="PageHeader"]')),
+            toolbar:box(toolbar),dateStrip:box(dateStrip),segment:box(segment),move:box(move),
+            dateStripClient:dateStrip.clientWidth,dateStripScroll:dateStrip.scrollWidth,
+            fields:[...toolbar.querySelectorAll("select,input")].map(control),
+            moveButtons:[...move.querySelectorAll("button")].map(control),
+            segmentButtons:[...segment.querySelectorAll("button")].map(control),
+            dates:[...dateStrip.querySelectorAll("button")].map(control),
+          },
           layout:dayLayout ? box(dayLayout) : null,
           calendarCard:calendarCard ? box(calendarCard) : null,
           inspector:inspector ? box(inspector) : null,
@@ -364,7 +422,23 @@ async function captureRealVisual(cdp, key) {
         assert.equal(bytes.readUInt32BE(20),height);
         const file=key+"-"+width+"-top.png";
         writeFileSync(join(visualDir,file),bytes,{flag:"wx"});
-        topOfPage={file,scrollAnchor:"page-start",dayGeometry:top.dayGeometry};
+        const controls=top.dayGeometry.topControls;
+        const all=[...controls.fields,...controls.moveButtons,...controls.segmentButtons,...controls.dates];
+        assert.deepEqual([controls.fields.length,controls.moveButtons.length,controls.segmentButtons.length,controls.dates.length],[2,3,3,7]);
+        assert.ok(all.every(c=>c.name&&c.enabled&&c.visible&&c.tabIndex===0&&c.wordsFit&&
+          c.bounds.left>=-1&&c.bounds.right<=top.dayGeometry.usableWidth+1&&
+          c.bounds.width>=24&&c.bounds.height>=24),
+          "B-04 day controls must remain named, enabled, focusable and fit usable width: "+JSON.stringify(controls));
+        if(width<=600){
+          for(const group of [controls.moveButtons,controls.segmentButtons,controls.dates]){
+            assert.ok(group.every(c=>Math.abs(c.bounds.top-group[0].bounds.top)<=1&&c.bounds.height>=44),
+              "B-04 day control group must fit one row with 44px targets: "+JSON.stringify(group));
+          }
+          assert.ok(controls.dateStripScroll<=controls.dateStripClient+1,
+            "B-04 all seven dates must fit the date strip: "+JSON.stringify(controls));
+        }
+        console.log("B04_TOP_CONTROLS "+JSON.stringify({width,controls}));
+        topOfPage={file,scrollAnchor:"page-start",dayGeometry:top.dayGeometry,documentGeometry};
       }
       const metadata=await measure(key==="B-04-day-visits"?anchor:null);
       assert.equal(metadata.width,width);
@@ -606,6 +680,7 @@ async function captureB04DayFixture(cdp,pool,owner){
     });
     for(const [index,mode,width,height] of [[0,"Enter",1366,900],[1,"pointer",1366,900],[2,"Space",375,812],[0,"pointer",320,568]]){
       await viewport(cdp,width,height);
+      await measureB04Document(cdp,width);
       const target=".day-visits-list button[data-component=VisitRow]";
       const hit=await evaluate(cdp,`(async()=>{
         const row=document.querySelectorAll(${JSON.stringify(target)})[${index}];

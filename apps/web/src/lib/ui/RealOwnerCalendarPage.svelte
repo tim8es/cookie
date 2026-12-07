@@ -592,7 +592,75 @@
   @media (max-width: 900px) {
     .owner-calendar-groups { grid-template-columns: minmax(0, 1fr); }
   }
+  /* RC9.4 compact day controls. Keep the real controls, DOM order and
+     native date picker; scope every override to the day view. */
+  .owner-calendar-is-day .calendar-toolbar {
+    padding: 8px 0;
+    gap: 8px;
+  }
+  .owner-calendar-is-day .calendar-toolbar .field {
+    margin: 0;
+    gap: 4px;
+  }
+  .owner-calendar-is-day .calendar-move :global(button) {
+    font-size: 12px;
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+  @media (max-width: 360px) {
+    /* Classic scrollbar reduces clientWidth below the legacy body minimum.
+       Only relax it while this verified day screen is mounted. */
+    :global(body:has(.verified-owner-shell .owner-calendar-is-day)) {
+      min-width: 0;
+    }
+  }
   @media (max-width: 600px) {
+    .owner-calendar-is-day .calendar-toolbar {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      align-items: stretch;
+    }
+    .owner-calendar-is-day .calendar-toolbar .field {
+      width: 100%;
+    }
+    .owner-calendar-is-day .calendar-move {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .owner-calendar-is-day .calendar-move :global(button) {
+      min-width: 0;
+      padding-inline: 4px;
+    }
+    .owner-calendar-is-day .calendar-toolbar :global([data-component="Segment"]) {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      min-width: 0;
+      gap: 2px;
+      padding: 3px;
+    }
+    .owner-calendar-is-day .calendar-toolbar :global([data-component="Segment"] button) {
+      min-width: 0;
+      min-height: 44px;
+      padding: 6px 2px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .owner-calendar-is-day .calendar-date-strip :global(.rhythm-date-strip) {
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      grid-auto-columns: minmax(0, 1fr);
+      gap: 2px;
+      padding: 0;
+    }
+    .owner-calendar-is-day .calendar-date-strip :global(.rhythm-day) {
+      width: 100%;
+      min-width: 0;
+      min-height: 44px;
+      padding: 4px 1px;
+      font-size: 12px;
+    }
+    .owner-calendar-is-day .calendar-date-strip :global(.rhythm-day small) {
+      font-size: 10px;
+    }
     .owner-calendar-is-week {
       padding: 12px;
     }
