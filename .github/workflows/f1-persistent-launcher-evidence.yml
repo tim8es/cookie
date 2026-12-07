@@ -1,0 +1,65 @@
+name: F1 persistent local launcher evidence (#311)
+
+on:
+  pull_request:
+    branches:
+      - integration/f1-policy-availability-calendar-on-557
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  persistent-launcher:
+    if: github.head_ref == 'test/f1-311-persistent-booking-on-566'
+    name: Persistent staging:local stop/restart / PostgreSQL state
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "26"
+      - name: Guard exact #566 product tree and clean checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=383909abee31fd0cf63e43dab7b57a6704ecf4fe
+          git cat-file -e "${base}^{commit}"
+          test "$(git rev-parse HEAD^)" = "$base"
+          test -z "$(git status --porcelain)"
+          test ! -e .tmp/manual-staging
+          test ! -e dist
+          test ! -e apps/web/dist
+          git diff --exit-code "$base" HEAD -- . \
+            ':!.github/workflows/f1-persistent-launcher-evidence.yml' \
+            ':!scripts/ci-persistent-launcher-smoke.mjs'
+          test -f docker-compose.manual.yml
+      - name: Install locked dependencies
+        run: |
+          npm install --global corepack@0.36.0
+          corepack enable
+          test "$(pnpm --version)" = 10.24.0
+          pnpm install --frozen-lockfile
+      - name: Locate runner Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          chrome="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
+          test -n "$chrome"
+          printf 'KUKI_CHROME_BIN=%s\n' "$chrome" >> "$GITHUB_ENV"
+          docker version >/dev/null
+          docker compose version
+      - name: Run persistent launcher lifecycle with real headless Chromium
+        run: node --import tsx scripts/ci-persistent-launcher-smoke.mjs
