@@ -1,0 +1,83 @@
+name: F1 Chromium startup stress evidence (#164)
+
+on:
+  pull_request:
+    branches:
+      - test/f1-203-supervised-synthetic-worker-on-584
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  chromium-startup-stress:
+    if: github.head_ref == 'test/f1-164-chromium-stress-on-588'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "26"
+      - name: Guard exact parent and unchanged diagnostic sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 1e87e846d4c73f58bde6bbfe3fc2ff893676569c
+          test -z "$(git status --porcelain)"
+          git diff --exit-code 1e87e846d4c73f58bde6bbfe3fc2ff893676569c HEAD -- . ':!.github/workflows/f1-chromium-startup-stress-evidence.yml'
+          test "$(git hash-object scripts/f1-chromium-stress.mjs)" = 74edc48aa0117b58ece3b7b02bcda893434543f4
+          test "$(git hash-object scripts/f1-chromium-startup.mjs)" = d0bffc9f184a493a44e4142eca7be21b7f691e27
+          git rev-parse HEAD
+      - name: Existing Chromium startup harness - 20 serial samples
+        shell: bash
+        run: |
+          set -euo pipefail
+          chrome="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser)"
+          export COOKIE_BROWSER_BINARY="$chrome"
+          node --version
+          "$chrome" --version
+          printf 'CPU count: %s\n' "$(nproc)"
+          free -m
+          df -h /dev/shm
+          export TMPDIR="$(mktemp -d "$RUNNER_TEMP/kuki-164.XXXXXX")"
+          # Use only the existing bounded diagnostic: about:blank and loopback CDP.
+          # No application, database, packages, external provider or credentials.
+          status=0
+          node scripts/f1-chromium-stress.mjs --samples=20 || status=$?
+          # The harness itself must reap its child and remove each owned profile.
+          # Independently observe residual profiles and any processes still
+          # referencing this private user-data directory; do not kill other jobs.
+          cleanup=0
+          if [[ -n "$(find "$TMPDIR" -maxdepth 1 -name 'kuki-f1-cdp-stress-*' -print -quit)" ]]; then
+            echo "FAIL #164 residual diagnostic profile"
+            cleanup=1
+          fi
+          python - <<'PY' || cleanup=1
+          import os
+          from pathlib import Path
+          needle = (os.environ["TMPDIR"] + "/kuki-f1-cdp-stress-").encode()
+          remaining = 0
+          for path in Path("/proc").glob("[0-9]*/cmdline"):
+              try:
+                  args = path.read_bytes().split(b"\0")
+              except (FileNotFoundError, ProcessLookupError, PermissionError):
+                  continue
+              if any(arg.startswith(b"--user-data-dir=" + needle) for arg in args):
+                  remaining += 1
+          print(f"CHECK #164 residual profile-bound processes: {remaining}")
+          raise SystemExit(1 if remaining else 0)
+          PY
+          if [[ "$cleanup" == 0 ]]; then
+            rmdir "$TMPDIR"
+            echo "PASS #164 private diagnostic profiles removed; no residual profile-bound processes"
+          fi
+          test "$status" = 0
+          test "$cleanup" = 0
