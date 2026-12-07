@@ -18,8 +18,24 @@ unset pg_password
 trap '"$bin/pg_ctl" -D "$work/data" -m fast -w stop' EXIT
 node --input-type=module -e 'import pg from "pg";const c=new pg.Client({connectionString:process.env.TEST_DATABASE_URL.replace(/cookie_ci$/,"postgres")});await c.connect();await c.query("CREATE DATABASE cookie_ci");await c.end()'
 node --input-type=module -e 'import pg from "pg";import {runMigrations} from "./dist/packages/platform-db/src/migrations.js";const p=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});await runMigrations(p,"db/migrations");await p.end()'
-node --import tsx --test --test-concurrency=1 apps/api/test/published-booking-scope.integration.test.ts
 export BOOKING_RESULT="$work/booking-id"
+if [[ "${KUKI_PUBLIC_NAVIGATION_ONLY:-0}" == 1 ]]; then
+  python tests/local-booking/journey.py
+  node --input-type=module <<'JS'
+import assert from "node:assert/strict";
+import pg from "pg";
+const pool = new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
+try {
+  const result = await pool.query("SELECT count(*)::int AS count FROM cookie_booking.bookings");
+  assert.equal(result.rows[0].count, 0);
+  console.log("PASS #222 navigation leaves Booking table empty");
+} finally {
+  await pool.end();
+}
+JS
+  exit 0
+fi
+node --import tsx --test --test-concurrency=1 apps/api/test/published-booking-scope.integration.test.ts
 python tests/local-booking/journey.py
 "$bin/pg_ctl" -D "$work/data" -m fast -w restart -l "$work/postgres.log"
 node --input-type=module <<'JS'
