@@ -502,6 +502,16 @@ async function captureRealVisual(cdp, key, metricStorageKey) {
             dateStripClient:dateStrip.clientWidth,dateStripScroll:dateStrip.scrollWidth,
             fields:[...toolbar.querySelectorAll("select,input")].map(control),
             moveButtons:[...move.querySelectorAll("button")].map(control),
+            dateNavigation:move?.querySelector(".day-date-controls")?{
+              branch:control(move.querySelector("select")),today:control(move.querySelector(".day-branch-tools button")),
+              previous:control(move.querySelector(".day-date-controls button:first-child")),
+              date:control(move.querySelector('input[type="date"]')),
+              next:control(move.querySelector(".day-date-controls button:last-child")),
+              inputValue:move.querySelector('input[type="date"]').value,
+              inputFits:move.querySelector('input[type="date"]').scrollWidth<=move.querySelector('input[type="date"]').clientWidth+1,
+              rows:[...toolbar.querySelectorAll("select,input,button")].map(node=>box(node).top)
+                .sort((a,b)=>a-b).reduce((rows,y)=>{if(!rows.length||Math.abs(rows.at(-1)-y)>1)rows.push(y);return rows;},[]),
+            }:null,
             segmentButtons:[...segment.querySelectorAll("button")].map(control),
             dates:[...dateStrip.querySelectorAll("button")].map(control),
           },
@@ -576,14 +586,27 @@ async function captureRealVisual(cdp, key, metricStorageKey) {
           c.bounds.left>=-1&&c.bounds.right<=top.dayGeometry.usableWidth+1&&
           c.bounds.width>=24&&c.bounds.height>=24),
           "B-04 day controls must remain named, enabled, focusable and fit usable width: "+JSON.stringify(controls));
+        const nav=controls.dateNavigation;
+        assert.ok(nav&&nav.inputValue===dayFixture.date&&nav.inputFits&&nav.date.name==="Начало периода",
+          "B-04 date must be a named native input with its exact selected value: "+JSON.stringify(nav));
+        assert.ok([nav.branch,nav.today,nav.previous,nav.date,nav.next].every(c=>c.enabled&&c.visible&&c.tabIndex===0&&c.bounds.height>=44&&c.bounds.width>=44),
+          "B-04 date navigation retains five reachable 44px controls");
+        assert.ok(Math.abs(nav.previous.bounds.top-nav.date.bounds.top)<=1&&Math.abs(nav.next.bounds.top-nav.date.bounds.top)<=1&&
+          nav.previous.bounds.right<=nav.date.bounds.left+1&&nav.date.bounds.right<=nav.next.bounds.left+1,
+          "B-04 native date must lie between the arrows in one row");
+        assert.ok(Math.abs(nav.branch.bounds.bottom-nav.today.bounds.bottom)<=1,
+          "B-04 Today must share the branch row");
         if(width<=600){
-          for(const group of [controls.moveButtons,controls.segmentButtons,controls.dates]){
+          assert.equal(nav.rows.length,3,"B-04 mobile toolbar must have exactly three control rows: "+JSON.stringify(nav.rows));
+          assert.ok(controls.toolbar.height<269,"B-04 toolbar must be shorter than exact #583 baseline (269px)");
+          for(const group of [[nav.previous,nav.date,nav.next],controls.segmentButtons,controls.dates]){
             assert.ok(group.every(c=>Math.abs(c.bounds.top-group[0].bounds.top)<=1&&c.bounds.height>=44),
               "B-04 day control group must fit one row with 44px targets: "+JSON.stringify(group));
           }
           assert.ok(controls.dateStripScroll<=controls.dateStripClient+1,
             "B-04 all seven dates must fit the date strip: "+JSON.stringify(controls));
         }
+        console.log("B04_DATE_NAVIGATION "+JSON.stringify({width,toolbar:controls.toolbar,nav}));
         console.log("B04_TOP_CONTROLS "+JSON.stringify({width,controls}));
         const segmentCascade=await inspectB04SegmentCascade(cdp,width);
         topOfPage={file,scrollAnchor:"page-start",dayGeometry:top.dayGeometry,documentGeometry,segmentCascade};
@@ -823,6 +846,52 @@ async function captureB04DayFixture(cdp,pool,owner){
       document.querySelector(".day-visits-head span")?.textContent.trim()==="3" &&
       ${JSON.stringify(rows.map(row=>row.bookingId))}.every(id=>!!document.querySelector('.owner-calendar-group [data-booking-id="'+id+'"]'))`);
     await captureRealVisual(cdp,"B-04-day-visits",metricStorageKey);
+    // Exercise the real compact control order and day navigation at each capture viewport.
+    const toolbar=".owner-calendar-is-day .calendar-toolbar";
+    const dateSelector=toolbar+' input[type="date"]';
+    const branchSelector=toolbar+" select";
+    const todaySelector=toolbar+" .day-branch-tools button";
+    const previousSelector=toolbar+" .day-date-controls button:first-child";
+    const nextSelector=toolbar+" .day-date-controls button:last-child";
+    const waitDate=async(value,label)=>requireDom(cdp,label,`document.querySelector(${JSON.stringify(dateSelector)})?.value===${JSON.stringify(value)} &&
+      !!document.querySelector(".calendar-day-metrics [data-component=MetricStrip]") &&
+      document.querySelector(${JSON.stringify(branchSelector)})?.value===${JSON.stringify(location)}`);
+    const pressKey=async(key,code=key,virtual=key==="Enter"?13:key===" "?32:9)=>{
+      const fields=key==="Enter"?{text:"\r",unmodifiedText:"\r"}:key===" "?{text:" ",unmodifiedText:" "}:{};
+      await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key,code,windowsVirtualKeyCode:virtual,...fields});
+      await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key,code,windowsVirtualKeyCode:virtual});
+    };
+    for(const [width,height] of dayVisualWidths){
+      await viewport(cdp,width,height);
+      await evaluate(cdp,`(async()=>{window.scrollTo(0,0);document.querySelector(${JSON.stringify(branchSelector)}).focus({preventScroll:true});await new Promise(r=>requestAnimationFrame(r));})()`);
+      const selectors=[branchSelector,todaySelector,previousSelector,dateSelector,nextSelector,toolbar+' [data-component="Segment"] button:first-child'];
+      const active=()=>evaluate(cdp,`(${JSON.stringify(selectors)}).findIndex(s=>document.activeElement===document.querySelector(s))`);
+      assert.equal(await active(),0);
+      const order=[0];
+      // Chromium's native date control has several internal tab stops.
+      for(let i=0;i<16&&order.at(-1)!==5;i++){
+        await pressKey("Tab","Tab",9);
+        const index=await active();
+        if(index!==order.at(-1))order.push(index);
+      }
+      assert.deepEqual(order,[0,1,2,3,4,5],"B-04 actual keyboard order must follow compact visual rows");
+      await evaluate(cdp,`document.querySelector(${JSON.stringify(previousSelector)}).focus()`);
+      await pressKey("Enter");
+      await waitDate("2026-11-22","B-04 previous period via Enter");
+      await evaluate(cdp,`document.querySelector(${JSON.stringify(nextSelector)}).focus()`);
+      await pressKey(" ","Space",32);
+      await waitDate(dayFixture.date,"B-04 next period via Space");
+      const todayDate=await evaluate(cdp,`new Intl.DateTimeFormat("en-CA",{timeZone:${JSON.stringify(dayFixture.timeZone)},year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date())`);
+      await evaluate(cdp,`document.querySelector(${JSON.stringify(todaySelector)}).focus()`);
+      await pressKey("Enter");
+      await waitDate(todayDate,"B-04 Today still navigates to branch-local day");
+      await fill(cdp,dateSelector,dayFixture.date,"change");
+      await waitDate(dayFixture.date,"B-04 native date choice restores fixture");
+      await requireDom(cdp,"B-04 exact three persisted visits restored after date navigation",`document.querySelector(".day-visits-head span")?.textContent.trim()==="3" &&
+        ${JSON.stringify(rows.map(row=>row.bookingId))}.every(id=>!!document.querySelector('.owner-calendar-group [data-booking-id="'+id+'"]'))`);
+      await measureB04Document(cdp,width);
+      console.log("B04_DATE_NAVIGATION_ACTIONS "+JSON.stringify({width,order,previous:"2026-11-22",next:dayFixture.date,today:todayDate,restored:dayFixture.date}));
+    }
     assert.deepEqual(await storageSnapshot(),{local:{[metricStorageKey]:"shown"},session:beforeStorage.session},
       "B-04 keyboard actions may persist only their exact display preference");
     // Use the existing authorized detail route; exercise pointer, Enter and
