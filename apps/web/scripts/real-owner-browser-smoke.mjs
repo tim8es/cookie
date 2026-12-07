@@ -336,7 +336,7 @@ async function inspectB04SegmentCascade(cdp, width) {
   return {computed:values,rules};
 }
 
-async function captureRealVisual(cdp, key) {
+async function captureRealVisual(cdp, key, metricStorageKey) {
   assert.ok(Object.hasOwn(visualStates,key),"Unknown visual evidence state");
   const previous = await evaluate(cdp,"({width:innerWidth,height:innerHeight,x:scrollX,y:scrollY})");
   const priorPanelScroll = await evaluate(cdp,"document.querySelector('dialog[open]')?.scrollTop ?? 0");
@@ -372,6 +372,44 @@ async function captureRealVisual(cdp, key) {
           document.querySelector(".owner-calendar input[type=date]")?.value===${JSON.stringify(dayFixture.date)} &&
           document.querySelectorAll(".day-visits-list [data-component=VisitRow]").length===3 &&
           !document.querySelector("dialog[open]")`);
+      }
+      if(key==="B-04-day-visits"){
+        // Activate the actual header control via native keyboard events at every viewport.
+        const selector='[data-component="PageHeader"] .rhythm-metrics-toggle';
+        await requireDom(cdp,"B-04 header metric toggle ready",`document.querySelector(${JSON.stringify(selector)})?.disabled===false`);
+        const snapshot=()=>evaluate(cdp,`(()=>{
+          const b=document.querySelector(${JSON.stringify(selector)}),g=document.getElementById(b.getAttribute("aria-controls"));
+          const r=b.getBoundingClientRect();
+          return {expanded:b.getAttribute("aria-expanded"),hidden:g.hidden,display:getComputedStyle(g).display,
+            name:b.getAttribute("aria-label"),focus:document.activeElement===b,hit:b.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)),
+            width:r.width,height:r.height,tabIndex:b.tabIndex,unique:document.querySelectorAll(".rhythm-metrics-toggle").length,
+            targetMatches:g===document.querySelector(".calendar-day-metrics .rhythm-metrics-grid"),
+            noteVisible:document.querySelector(".calendar-day-metric-note").checkVisibility(),
+            preference:localStorage.getItem(${JSON.stringify(metricStorageKey)})};
+        })()`);
+        await evaluate(cdp,`(async()=>{window.scrollTo(0,0);document.querySelector(${JSON.stringify(selector)}).focus({preventScroll:true});
+          await new Promise(r=>requestAnimationFrame(r));})()`);
+        const before=await snapshot();
+        assert.ok(before.focus&&before.hit&&before.width>=44&&before.height>=44&&before.tabIndex===0&&before.unique===1&&before.targetMatches&&before.noteVisible);
+        assert.equal(before.expanded,"true");
+        const activate=async(mode,expanded)=>{
+          const enter=mode==="Enter",key=enter?"Enter":" ",code=mode,windowsVirtualKeyCode=enter?13:32,text=enter?"\r":" ";
+          await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key,code,windowsVirtualKeyCode,text,unmodifiedText:text});
+          await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key,code,windowsVirtualKeyCode});
+          await requireDom(cdp,"B-04 metric "+mode+" state",`document.querySelector(${JSON.stringify(selector)})?.getAttribute("aria-expanded")==="${expanded}" &&
+            document.querySelector(".calendar-day-metrics .rhythm-metrics-grid").hidden===${!expanded}`);
+          const state=await snapshot();
+          assert.ok(state.focus&&state.hit&&state.width>=44&&state.height>=44&&state.noteVisible&&state.targetMatches&&state.unique===1);
+          assert.equal(state.name,expanded?"Скрыть показатели":"Показать показатели");
+          assert.equal(state.display==="none",!expanded);
+          assert.equal(state.preference,expanded?"shown":"hidden","B-04 preference must persist the actual keyboard action");
+          await measureB04Document(cdp,width);
+          return state;
+        };
+        const collapsed=await activate("Enter",false);
+        const restored=await activate("Space",true);
+        console.log("B04_HEADER_METRIC_TOGGLE "+JSON.stringify({width,before,collapsed,restored}));
+        await evaluate(cdp,`document.querySelector(${JSON.stringify(selector)}).blur()`);
       }
       const documentGeometry=key==="B-04-day-visits" ? await measureB04Document(cdp,width,width===320) : undefined;
       const measure = anchor => evaluate(cdp,`(async()=>{
@@ -430,24 +468,31 @@ async function captureRealVisual(cdp, key) {
           animations:node.getAnimations().map(a=>({property:a.transitionProperty??null,playState:a.playState}))});
         const metric=dayLayout?.parentElement?.querySelector(":scope > .calendar-day-metrics");
         const metricStrip=metric?.querySelector('[data-component="MetricStrip"]');
-        const metricToggle=metricStrip?.querySelector("button");
+        const metricToggle=document.querySelector('[data-component="PageHeader"] .rhythm-metrics-toggle');
+        const metricNote=metric?.querySelector(".calendar-day-metric-note");
         const eventList=calendarCard?.querySelector(".owner-calendar-groups");
         const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),navTop,
           composition:{
             metrics:metric?box(metric):null,metricStrip:metricStrip?box(metricStrip):null,
             metricGrid:metricStrip?box(metricStrip.querySelector(".rhythm-metrics-grid")):null,
-            metricToggle:metricToggle?control(metricToggle):null,
+            metricToggle:metricToggle?{...control(metricToggle),expanded:metricToggle.getAttribute("aria-expanded"),
+              controls:metricToggle.getAttribute("aria-controls"),inHeader:!!metricToggle.closest('[data-component="PageHeader"]'),
+              targetMatches:document.getElementById(metricToggle.getAttribute("aria-controls"))===metricStrip?.querySelector(".rhythm-metrics-grid"),
+              duplicateCount:document.querySelectorAll(".rhythm-metrics-toggle").length}:null,
+            metricNote:metricNote?{bounds:box(metricNote),text:metricNote.textContent.trim()}:null,
             metricValues:[...metricStrip?.querySelectorAll(".rhythm-metric")??[]].map(n=>({value:n.querySelector("strong")?.textContent.trim(),label:n.querySelector("span")?.textContent.trim()})),
             eventList:eventList?box(eventList):null,
             events:[...eventList?.querySelectorAll(".day-visit-summary")??[]].map(row=>{
               const button=row.querySelector(".owner-booking-detail > button");
               const content=row.querySelector(".day-visit-content");
               return {bounds:box(row),service:content.querySelector("strong")?.textContent.trim(),
-                staff:content.querySelector("p:nth-of-type(1)")?.textContent.trim(),
-                interval:content.querySelector("p:nth-of-type(2)")?.textContent.trim(),
-                price:content.querySelector("p:nth-of-type(3)")?.textContent.trim(),
+                staff:content.querySelector(".day-visit-staff")?.textContent.trim(),
+                interval:content.querySelector(".day-visit-interval")?.textContent.trim(),
+                price:content.querySelector(".day-visit-price")?.textContent.trim(),
                 status:content.querySelector(".status-pill")?.textContent.trim(),
-                action:button?control(button):null,
+                action:button?{...control(button),wholeRecord:button.contains(content)&&
+                  !button.querySelector("button,a,input,select,textarea,[tabindex],[contenteditable]")&&
+                  button.getAttribute("aria-expanded")==="false"}:null,
                 fits:row.scrollWidth<=row.clientWidth+1&&content.scrollWidth<=content.clientWidth+1};
             })
           },
@@ -507,14 +552,21 @@ async function captureRealVisual(cdp, key) {
           Math.abs(composition.metrics.width-top.dayGeometry.layout.width)<=1,
           "B-04 metrics must precede and span the calendar split: "+JSON.stringify(composition));
         assert.ok(composition.metricToggle.enabled&&composition.metricToggle.tabIndex===0&&
-          composition.metricToggle.bounds.height>=44&&composition.metricToggle.name,
-          "B-04 metric disclosure must remain accessible");
+          composition.metricToggle.bounds.height>=44&&composition.metricToggle.bounds.width>=44&&
+          composition.metricToggle.bounds.left>=-1&&composition.metricToggle.bounds.right<=top.dayGeometry.usableWidth+1&&
+          composition.metricToggle.name==="Скрыть показатели"&&composition.metricToggle.expanded==="true"&&
+          composition.metricToggle.inHeader&&composition.metricToggle.targetMatches&&composition.metricToggle.duplicateCount===1,
+          "B-04 metric disclosure must remain accessible in PageHeader: "+JSON.stringify(composition.metricToggle));
+        assert.equal(composition.metricNote?.text,
+          "Только подтверждённые записи за период. Время услуг — в границах периода, без буфера. Мастера — только с записями, не все доступные.");
+        assert.ok(composition.metricNote.bounds.height>0&&composition.metricNote.bounds.right<=top.dayGeometry.usableWidth+1);
         assert.deepEqual(composition.metricValues.map(m=>m.label),["Подтверждённые записи","Забронировано","Мастера с записями"]);
         assert.equal(composition.metricValues[0].value,String(dayFixture.visits.length));
         assert.equal(composition.events.length,dayFixture.visits.length);
         assert.deepEqual(composition.events.map(e=>e.service).sort(),dayFixture.visits.map(v=>v.service).sort());
         assert.ok(composition.events.every(e=>e.staff&&e.interval&&e.price&&e.status==="Подтверждена"&&
-          e.fits&&e.action?.enabled&&e.action.tabIndex===0&&e.action.name&&e.action.bounds.height>=44&&
+          e.fits&&e.action?.enabled&&e.action.tabIndex===0&&e.action.name&&e.action.wholeRecord&&
+          e.action.bounds.height>=44&&e.action.bounds.width>=44&&
           e.bounds.left>=-1&&e.bounds.right<=top.dayGeometry.usableWidth+1),
           "B-04 compact events must retain fields and reachable detail actions: "+JSON.stringify(composition));
         console.log("B04_COMPOSITION "+JSON.stringify({width,composition}));
@@ -729,6 +781,13 @@ async function captureRealVisual(cdp, key) {
 // enable booking writes or call a mock API; only the guarded loopback test DB.
 async function captureB04DayFixture(cdp,pool,owner){
   const tenant=owner.tenantId,location=owner.locationId;
+  const metricStorageKey="kuki:owner:calendar:metrics:"+tenant;
+  const storageSnapshot=()=>evaluate(cdp,`(()=>{
+    const read=s=>Object.fromEntries(Array.from({length:s.length},(_,i)=>s.key(i)).sort().map(k=>[k,s.getItem(k)]));
+    return {local:read(localStorage),session:read(sessionStorage)};
+  })()`);
+  const beforeStorage=await storageSnapshot();
+  assert.deepEqual(beforeStorage,{local:{},session:{}},"B-04 synthetic fixture starts without browser storage");
   const staff=new Map(["Анна К.","Мария В."].map(name=>[name,randomUUID()]));
   const rows=dayFixture.visits.map(v=>({...v,serviceId:randomUUID(),customerId:randomUUID(),bookingId:randomUUID()}));
   const previous=await evaluate(cdp,"({width:innerWidth,height:innerHeight})");
@@ -763,7 +822,9 @@ async function captureB04DayFixture(cdp,pool,owner){
     await requireDom(cdp,"B-04 exact persisted fixture read",`document.querySelector(".calendar-toolbar input[type=date]")?.value===${JSON.stringify(dayFixture.date)} &&
       document.querySelector(".day-visits-head span")?.textContent.trim()==="3" &&
       ${JSON.stringify(rows.map(row=>row.bookingId))}.every(id=>!!document.querySelector('.owner-calendar-group [data-booking-id="'+id+'"]'))`);
-    await captureRealVisual(cdp,"B-04-day-visits");
+    await captureRealVisual(cdp,"B-04-day-visits",metricStorageKey);
+    assert.deepEqual(await storageSnapshot(),{local:{[metricStorageKey]:"shown"},session:beforeStorage.session},
+      "B-04 keyboard actions may persist only their exact display preference");
     // Use the existing authorized detail route; exercise pointer, Enter and
     // Space on different persisted rows. No synthetic click handler or mutation.
     const detailGets=new Map(rows.map(row=>[row.bookingId,0]));
@@ -774,12 +835,15 @@ async function captureB04DayFixture(cdp,pool,owner){
       const id=path.startsWith(prefix)?path.slice(prefix.length):"";
       if(detailGets.has(id))detailGets.set(id,detailGets.get(id)+1);
     });
-    for(const [index,mode,width,height] of [[0,"Enter",1366,900],[1,"pointer",1366,900],[2,"Space",375,812],[0,"pointer",320,568]]){
+    for(const [index,mode,width,height,mainCard=false] of [[0,"Enter",1366,900],[1,"pointer",1366,900],[2,"Space",375,812],[0,"pointer",320,568],
+      [0,"Enter",1366,900,true],[2,"Space",375,812,true],[0,"pointer",320,568,true]]){
       await viewport(cdp,width,height);
       await measureB04Document(cdp,width);
-      const target=".day-visits-list button[data-component=VisitRow]";
+      const target=mainCard?".day-visit-summary .owner-booking-detail > button":".day-visits-list button[data-component=VisitRow]";
       const hit=await evaluate(cdp,`(async()=>{
-        const row=document.querySelectorAll(${JSON.stringify(target)})[${index}];
+        const row=${mainCard}
+          ? document.querySelector('.day-visit-summary .owner-booking-detail[data-booking-id="'+${JSON.stringify(rows[index].bookingId)}+'"] > button')
+          : document.querySelectorAll(${JSON.stringify(target)})[${index}];
         if(!row)return null;
         row.scrollIntoView({block:"center",behavior:"instant"});
         row.focus({preventScroll:true});
@@ -789,7 +853,7 @@ async function captureB04DayFixture(cdp,pool,owner){
       })()`);
       assert.ok(hit?.focused&&hit.hit,"B-04 row action is not reachable");
       const id=rows[index].bookingId,before=detailGets.get(id);
-      console.log("B04_ROW_ACTION start "+mode+" "+rows[index].time+" "+width+"px");
+      console.log("B04_ROW_ACTION start "+mode+" "+rows[index].time+" "+width+"px "+(mainCard?"main-card":"inspector"));
       if(mode==="pointer"){
         await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x:hit.x,y:hit.y});
         await cdp.send("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x:hit.x,y:hit.y});
@@ -802,14 +866,24 @@ async function captureB04DayFixture(cdp,pool,owner){
       await requireDom(cdp,"B-04 "+mode+" opens the corresponding protected visit",
         `document.querySelector("dialog.owner-visit-shell[open] .owner-visit-fields")?.innerText.includes(${JSON.stringify(id)})`);
       assert.equal(detailGets.get(id),before+1,"B-04 "+mode+" must issue exactly one protected detail GET");
-      console.log("B04_ROW_ACTION opened "+mode+" "+rows[index].time+" "+width+"px");
+      console.log("B04_ROW_ACTION opened "+mode+" "+rows[index].time+" "+width+"px "+(mainCard?"main-card":"inspector"));
       await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
       await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
       await requireDom(cdp,"B-04 visit sheet closed","!document.querySelector('dialog[open]')");
       assert.equal(detailGets.get(id),before+1,"Closing B-04 details must not reload them");
+      if(mainCard) await requireDom(cdp,"B-04 main card focus restored",`document.activeElement===document.querySelector('.day-visit-summary .owner-booking-detail[data-booking-id="'+${JSON.stringify(id)}+'"] > button')`);
     }
     console.log("PASS B-04 inspector pointer, Enter and Space open exact persisted visits");
+    assert.deepEqual(await storageSnapshot(),{local:{[metricStorageKey]:"shown"},session:beforeStorage.session},
+      "B-04 inspector actions must not add other browser storage");
   } finally {
+    // Restore only the preference written by this synthetic UI exercise.
+    // Never clear storage wholesale or exempt unrelated keys from auth checks.
+    await evaluate(cdp,`localStorage.removeItem(${JSON.stringify(metricStorageKey)})`);
+    const restoredStorage=await storageSnapshot();
+    assert.deepEqual(restoredStorage,beforeStorage,"B-04 must leave browser storage exactly as it found it");
+    console.log("B04_FIXTURE_STORAGE_RESTORED "+JSON.stringify({localCount:Object.keys(restoredStorage.local).length,
+      sessionCount:Object.keys(restoredStorage.session).length}));
     await runSqlTransaction(pool,async client=>{
       for(const row of rows){
         await client.query("DELETE FROM cookie_booking.bookings WHERE tenant_id=$1 AND id=$2",[tenant,row.bookingId]);
@@ -1007,6 +1081,79 @@ async function benchmarkOwnerNavigation(cdp) {
 
 async function waitForm(cdp, name) {
   await requireDom(cdp, name, "document.querySelector('.owner-form input') && document.querySelector('h1')");
+}
+
+// #304: exercise only the existing mounted-form same-key retry contract.
+// The actual POST commits in the dedicated CI database. A browser-only lost
+// response and subsequent synthetic conflict must not resolve uncertainty.
+// No reload persistence, new route, recovery namespace or authorization change.
+async function verifyMountedSetupRetry(cdp, pool, owner, kind) {
+  const contract = {
+    service: { suffix:"services", entity:"cookie_catalog.services", receipt:"cookie_catalog.service_create_receipts", id:"service_id", retry:"Повторить сохранение" },
+    location: { suffix:"locations", entity:"cookie_tenancy.locations", receipt:"cookie_tenancy.location_create_receipts", id:"location_id", retry:"Повторить создание" },
+    staff: { suffix:"staff", entity:"cookie_staff.staff_profiles", receipt:"cookie_staff.staff_create_receipts", id:"staff_id", retry:"Повторить сохранение" },
+  }[kind];
+  const endpoint="/v1/organizations/"+owner.tenantId+"/"+contract.suffix;
+  // Table/column names are fixed by the three test cases, never user input.
+  const snapshot=async()=> (await pool.query(
+    "SELECT (SELECT count(*)::int FROM "+contract.entity+" WHERE tenant_id=$1::uuid) AS entities,"+
+    "(SELECT count(*)::int FROM "+contract.receipt+" WHERE tenant_id=$1::uuid) AS receipts,"+
+    "(SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM "+contract.entity+" e WHERE e.tenant_id=$1::uuid) AS records",
+    [owner.tenantId])).rows[0];
+  const before=await snapshot();
+  const fields=await evaluate(cdp,"[...document.querySelectorAll('.owner-form input,.owner-form select')].map(e=>e.value)");
+  await evaluate(cdp,"(()=>{"+
+    "const original=window.fetch;const state={attempts:[],original};window.__kuki304Mounted=state;"+
+    "window.fetch=async(input,init)=>{"+
+      "if(init?.method!=='POST'||new URL(String(input),location.href).pathname!=="+JSON.stringify(endpoint)+")return original.call(window,input,init);"+
+      "const attempt={key:new Headers(init.headers).get('idempotency-key'),body:init.body};state.attempts.push(attempt);"+
+      "if(state.attempts.length===2){attempt.status=409;return Response.json({error:'idempotency-conflict'},{status:409});}"+
+      "const response=await original.call(window,input,init);attempt.status=response.status;"+
+      "if(response.status===201||response.status===200)attempt.id=(await response.clone().json())["+JSON.stringify(kind)+"]?.id;"+
+      "if(state.attempts.length===1&&response.status===201)throw new Error('synthetic lost setup response after commit');"+
+      "return response;};})()");
+  const attempts=()=>evaluate(cdp,"window.__kuki304Mounted.attempts");
+  const frozen="(()=>{const form=document.querySelector('.owner-form');if(!form)return false;const fields=[...form.querySelectorAll('input,select')];return fields.length>0&&fields.every(e=>e.disabled)&&form.querySelector('button[type=submit]')?.textContent.trim()==="+JSON.stringify(contract.retry)+"&&!form.querySelector('button[type=submit]').disabled&&!!document.querySelector('.alert-error')&&!document.querySelector('.alert-ok');})()";
+  const assertFrozen=async()=>{
+    await requireDom(cdp,"#304 "+kind+" mounted unresolved form",frozen);
+    assert.deepEqual(await evaluate(cdp,"[...document.querySelectorAll('.owner-form input,.owner-form select')].map(e=>e.value)"),fields);
+  };
+  try {
+    await submitValidForm(cdp,".owner-form");
+    await assertFrozen();
+    const first=await attempts();
+    assert.equal(first.length,1);
+    assert.equal(first[0].status,201);
+    assert.ok(first[0].id&&first[0].key&&first[0].body);
+    const committed=await snapshot();
+    assert.equal(committed.entities,before.entities+1);
+    assert.equal(committed.receipts,before.receipts+1);
+    const receipt=await pool.query(
+      "SELECT "+contract.id+"::text AS id FROM "+contract.receipt+
+      " WHERE tenant_id=$1::uuid AND actor_identity_id=$2::uuid AND idempotency_key=$3",
+      [owner.tenantId,owner.identityId,first[0].key]);
+    assert.deepEqual(receipt.rows,[{id:first[0].id}]);
+    assert.ok(committed.records.some(row=>row.id===first[0].id));
+    // A later synthetic conflict does not prove the first commit failed.
+    await button(cdp,contract.retry);
+    await poll("#304 "+kind+" second response",async()=> (await attempts()).length===2);
+    await assertFrozen();
+    assert.ok(JSON.stringify(await snapshot())===JSON.stringify(committed));
+    await button(cdp,contract.retry);
+    await requireDom(cdp,"#304 "+kind+" confirmed same-key replay",
+      "document.querySelector('.alert-ok') && !document.querySelector('.alert-error') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    const final=await attempts();
+    assert.equal(final.length,3);
+    assert.deepEqual(final.map(a=>a.status),[201,409,200]);
+    assert.equal(new Set(final.map(a=>a.key)).size,1);
+    assert.equal(new Set(final.map(a=>a.body)).size,1);
+    assert.equal(final[2].id,first[0].id);
+    assert.ok(JSON.stringify(await snapshot())===JSON.stringify(committed),"Same-key replay must preserve committed entity and receipt");
+    assert.equal(await evaluate(cdp,"localStorage.length + sessionStorage.length"),0);
+    console.log("PASS #304 mounted "+kind+": real 201 lost, later synthetic 409 remains unresolved, same key/body 200 resolves exact ID, one entity and receipt");
+  } finally {
+    await evaluate(cdp,"(()=>{const state=window.__kuki304Mounted;if(state){window.fetch=state.original;delete window.__kuki304Mounted;}})()");
+  }
 }
 
 async function assertStored(pool, owner, locationId) {
@@ -1605,7 +1752,7 @@ async function main() {
     // Enter the business inputs explicitly, including the new buffer.
     await evaluate(cdp, "(() => {const n=document.querySelectorAll('.owner-form input[type=number]');n[0].value='45';n[0].dispatchEvent(new Event('input',{bubbles:true}));n[1].value='1200';n[1].dispatchEvent(new Event('input',{bubbles:true}));})()");
     await fill(cdp, ".owner-form input[name=post-service-buffer-minutes]", "15");
-    await submitValidForm(cdp, ".owner-form");
+    await verifyMountedSetupRetry(cdp, pool, owner, "service");
     await requireDom(cdp, "persisted service renders",
       "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Service') && document.querySelector('.list-items')?.innerText.includes('Буфер: 15 мин') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
     const serviceReadsBeforeFilter = responses.filter(r=>r.path.endsWith("/services")).length;
@@ -1674,7 +1821,7 @@ async function main() {
     await requireDom(cdp, "invalid location timezone retains input", "document.querySelector('.alert-error')?.innerText.includes('IANA') && document.querySelectorAll('.owner-form input')[1]?.value==='Invalid/Timezone'");
     assert.equal(responses.filter(r=>r.path.endsWith("/locations")).length,requestsBeforeInvalidLocation,"Invalid timezone must not send a create request");
     await fill(cdp, ".owner-form input[placeholder='Europe/Moscow']", BRANCH_ZONE);
-    await submitValidForm(cdp, ".owner-form");
+    await verifyMountedSetupRetry(cdp, pool, owner, "location");
     await requireDom(cdp, "browser-created branch saved",
       "document.querySelector('.list-items')?.innerText.includes(" + JSON.stringify(BRANCH_NAME) + ") && !document.querySelector('.owner-form button[type=submit]')?.disabled");
     const locationId = await assertBranch(pool, owner);
@@ -1732,7 +1879,7 @@ async function main() {
     assert.equal(await evaluate(cdp, "document.querySelector('.owner-form select').value"), locationId);
     await fill(cdp, ".owner-form input:nth-of-type(1)", "Synthetic E2E Staff");
     await evaluate(cdp, "(() => {const n=document.querySelectorAll('.owner-form input');n[0].value='Synthetic E2E Staff';n[0].dispatchEvent(new Event('input',{bubbles:true}));n[1].value='Stylist';n[1].dispatchEvent(new Event('input',{bubbles:true}));})()");
-    await submitValidForm(cdp, ".owner-form");
+    await verifyMountedSetupRetry(cdp, pool, owner, "staff");
     await requireDom(cdp, "persisted staff renders",
       "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Staff') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
     const staffReadsBeforeFilter = responses.filter(r=>r.path.endsWith("/staff")||r.path.endsWith("/services")).length;
@@ -2785,17 +2932,34 @@ async function main() {
     const moveOwnerRow = '[aria-label="Записи за выбранный период"] .owner-booking-detail[data-booking-id=' + JSON.stringify(realBooking.rows[0].id) + ']';
     const moveOwnerShowsStart = value => `(() => {
       const matches = document.querySelectorAll(${JSON.stringify(moveOwnerRow)});
-      const row = matches[0]?.closest('.schedule-summary');
-      const intervals = [...(row?.querySelectorAll(':scope > div > p') ?? [])]
-        .map(p => p.textContent.trim()).filter(text => text.includes(' — '));
+      const row = matches[0]?.closest('.day-visit-summary');
+      const trigger = matches[0]?.querySelector(':scope > button[aria-expanded]');
+      const intervals = [...(trigger?.querySelectorAll(':scope > .day-visit-content > .day-visit-interval') ?? [])]
+        .filter(node => node.checkVisibility()).map(node => node.textContent.trim());
       const expected = new Intl.DateTimeFormat('ru-RU', {
         timeZone: ${JSON.stringify(BRANCH_ZONE)}, dateStyle: 'short', timeStyle: 'short',
       }).format(new Date(${JSON.stringify(new Date(value).toISOString())}));
-      return matches.length === 1 && row?.querySelector('.status-pill')?.textContent.trim() === 'Подтверждена' &&
-        intervals.length === 1 && intervals[0].split(' — ')[0] === expected;
+      return matches.length === 1 && !!row && trigger?.checkVisibility() && !trigger.disabled &&
+        trigger.querySelector(':scope > .day-visit-content > .status-pill')?.textContent.trim() === 'Подтверждена' &&
+        intervals.length === 1 && intervals[0].split(' — ').length === 2 &&
+        intervals[0].split(' — ')[0] === expected;
     })()`;
-    await requireDom(moveOwnerCdp, "owner sees exact Booking before client move",
-      moveOwnerShowsStart(beforeMove.rows[0].start_at));
+    const moveOwnerCardEvidence = () => evaluate(moveOwnerCdp,`(() => {
+      const matches = document.querySelectorAll(${JSON.stringify(moveOwnerRow)});
+      const row = matches[0]?.closest('.day-visit-summary');
+      const trigger = matches[0]?.querySelector(':scope > button[aria-expanded]');
+      return {count:matches.length,bookingId:matches[0]?.dataset.bookingId,
+        legacyIntervalCount:row?.querySelectorAll(':scope > div > p').length,
+        intervals:[...(trigger?.querySelectorAll(':scope > .day-visit-content > .day-visit-interval')??[])].map(node=>node.textContent.trim()),
+        status:trigger?.querySelector(':scope > .day-visit-content > .status-pill')?.textContent.trim(),
+        visible:trigger?.checkVisibility(),enabled:trigger?!trigger.disabled:false};
+    })()`);
+    try {
+      await requireDom(moveOwnerCdp, "owner sees exact Booking before client move",
+        moveOwnerShowsStart(beforeMove.rows[0].start_at));
+    } finally {
+      console.log("B04_EXACT_BOOKING_BEFORE_MOVE "+JSON.stringify(await moveOwnerCardEvidence()));
+    }
     await cdp.send("Page.bringToFront");
 
     await requireDom(cdp,"customer visit starts collapsed","document.querySelector('.customer-history button[aria-expanded=false]') && ![...document.querySelectorAll('.customer-history button')].some(b=>b.textContent.trim()==='Перенести запись')");
@@ -2928,9 +3092,13 @@ async function main() {
     await poll("fresh owner calendar HTTP 200 after customer move", () =>
       moveOwnerResponses.slice(moveOwnerRefreshStart).some(r => r.status === 200 &&
         r.path === "/v1/organizations/" + owner.tenantId + "/owner-calendar"));
-    await requireDom(moveOwnerCdp, "same Confirmed Booking shows moved branch-local start",
-      moveOwnerShowsStart(afterMove.rows[0].start_at));
-    assert.equal(await evaluate(moveOwnerCdp, moveOwnerShowsStart(beforeMove.rows[0].start_at)), false);
+    try {
+      await requireDom(moveOwnerCdp, "same Confirmed Booking shows moved branch-local start",
+        moveOwnerShowsStart(afterMove.rows[0].start_at));
+      assert.equal(await evaluate(moveOwnerCdp, moveOwnerShowsStart(beforeMove.rows[0].start_at)), false);
+    } finally {
+      console.log("B04_EXACT_BOOKING_AFTER_MOVE "+JSON.stringify(await moveOwnerCardEvidence()));
+    }
     // Reuse the ordinary customer search in the isolated context, after the
     // confirmed move and owner calendar refresh, but before any cancellation.
     const readMovedAvailabilityBooking = () => pool.query(
@@ -3782,6 +3950,129 @@ async function main() {
         "!document.querySelector('.real-owner-nav, form')");
     }
     assert.deepEqual(unavailableApiRequests, [], "Unpublished salon URL triggered authenticated API");
+    // #304 narrow baseline: confirmed writes only, ordinary F5, no uncertain
+    // response injection, recovery route, stored request key or new permission.
+    // Use the existing separately registered synthetic owner, not a new fixture.
+    await viewport(cdp,1280,800);
+    script = await loadAndEnterTelegram(cdp, origin, signedProof(botToken,onboardingUserId), script, "business");
+    await requireDom(cdp,"#304 synthetic owner account",
+      "document.querySelector('.real-owner-nav') || document.querySelector('.identity-organization-list')?.innerText.includes("+JSON.stringify(onboardingOrganization)+")");
+    if (!await evaluate(cdp,"Boolean(document.querySelector('.real-owner-nav'))")) {
+      const chooseSalon = "[...document.querySelectorAll('.identity-organization-list button')].find(b=>b.textContent.includes("+JSON.stringify(onboardingOrganization)+")&&!b.disabled&&b.getClientRects().length)";
+      await requireDom(cdp,"#304 enabled synthetic salon choice","Boolean("+chooseSalon+")");
+      await evaluate(cdp,"("+chooseSalon+").click()");
+    }
+    // Selecting an organization is asynchronous. Wait for the actual
+    // authorized workspace and its reachable navigation, not the chooser.
+    await requireDom(cdp,"#304 owner workspace navigation ready",
+      "document.querySelector('.real-owner-nav') && [...document.querySelectorAll('.real-owner-nav button[data-screen=home]')].some(b=>!b.disabled&&b.getClientRects().length)");
+    await button(cdp,"Обзор");
+    // requireOverview() is specific to the other seeded salon, not this one.
+    await requireDom(cdp,"#304 same synthetic salon",
+      "document.querySelector('[data-component=PageHeader] h1')?.textContent.trim()==='Обзор' && document.querySelector('[data-component=PageHeader]')?.innerText.includes("+JSON.stringify(onboardingOrganization)+") && document.querySelector('.list-items')?.innerText.includes("+JSON.stringify(onboardingLocation)+")");
+    console.log("PASS #304 authenticated synthetic owner workspace and original branch loaded");
+    // Reload must use the real browser session, not replay a synthetic SDK proof.
+    await cdp.send("Page.removeScriptToEvaluateOnNewDocument",{identifier:script});
+    script = undefined;
+    const setupTenant = onboardingRows.rows[0].tenant_id;
+    const setupRoot = "/v1/organizations/"+setupTenant;
+    const setupRequests = new Map();
+    const setupReplies = [];
+    let setupWrites = 0;
+    cdp.onEvent("Network.requestWillBeSent", ({requestId,request})=>{
+      if(!request.url.startsWith(origin)) return;
+      const path = new URL(request.url).pathname;
+      if(!["/locations","/services","/staff"].some(suffix=>path===setupRoot+suffix)) return;
+      setupRequests.set(requestId,{path,method:request.method});
+      if(request.method==="POST") setupWrites++;
+    });
+    cdp.onEvent("Network.responseReceived",({requestId,response})=>{
+      const request=setupRequests.get(requestId);
+      if(request) setupReplies.push({...request,requestId,status:response.status});
+    });
+    const readSetupReply = async (since, suffix, method, status) => {
+      const reply=await poll("#304 "+method+" "+suffix+" "+status,()=>
+        setupReplies.slice(since).find(r=>r.path===setupRoot+suffix && r.method===method && r.status===status));
+      const value=await cdp.send("Network.getResponseBody",{requestId:reply.requestId});
+      assert.equal(value.base64Encoded,false);
+      return JSON.parse(value.body);
+    };
+    const setupState = async () => (await pool.query(
+      "SELECT " +
+      "(SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM cookie_tenancy.locations l WHERE l.tenant_id=$1::uuid) AS locations," +
+      "(SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM cookie_catalog.services s WHERE s.tenant_id=$1::uuid) AS services," +
+      "(SELECT jsonb_agg(to_jsonb(p) ORDER BY p.id) FROM cookie_staff.staff_profiles p WHERE p.tenant_id=$1::uuid) AS staff," +
+      "(SELECT count(*)::int FROM cookie_tenancy.location_create_receipts WHERE tenant_id=$1::uuid) AS location_receipts," +
+      "(SELECT count(*)::int FROM cookie_catalog.service_create_receipts WHERE tenant_id=$1::uuid) AS service_receipts," +
+      "(SELECT count(*)::int FROM cookie_staff.staff_create_receipts WHERE tenant_id=$1::uuid) AS staff_receipts",
+      [setupTenant])).rows[0];
+    const restoreConfirmed = async ({suffix,key,collection,name,id}) => {
+      const saved=await setupState();
+      const before=setupReplies.length, writes=setupWrites, auth=responses.length;
+      await cdp.send("Page.reload");
+      await poll("#304 browser session restored",()=>responses.slice(auth).some(r=>r.path==="/v1/auth/browser-session"&&r.status===200));
+      await requireDom(cdp,"#304 restored route and exact visible catalog record",
+        "location.pathname==="+JSON.stringify(suffix)+" && document.querySelector('.real-owner-nav') && [...document.querySelectorAll('.list-items [data-component=RecordRow]')].filter(r=>r.querySelector('strong')?.textContent.trim()==="+JSON.stringify(name)+").length===1");
+      const result=await readSetupReply(before,suffix,"GET",200);
+      const matches=result[collection].filter(record=>record.id===id);
+      assert.equal(matches.length,1);
+      assert.equal(matches[0].displayName,name);
+      assert.ok(saved[key].some(record=>record.id===id),"Confirmed HTTP ID must exist in PostgreSQL");
+      assert.ok(JSON.stringify(await setupState())===JSON.stringify(saved),"Setup rows or receipt counts changed on ordinary reload");
+      assert.equal(setupWrites,writes,"Reload must not repeat a setup POST");
+      assert.equal(responses.slice(auth).filter(r=>r.path==="/v1/auth/telegram/identity").length,0);
+      assert.equal(await evaluate(cdp,"localStorage.length + sessionStorage.length"),0);
+      console.log("PASS #304 confirmed "+collection+": F5 restored same server record ID, fresh GET, unchanged SQL/receipt counts, no new POST");
+    };
+    const setupBaseline=await setupState();
+    assert.equal(setupBaseline.locations.length,1);
+    assert.equal(setupBaseline.services,null);
+    assert.equal(setupBaseline.staff,null);
+    await button(cdp,"Филиалы");
+    await requireDom(cdp,"#304 location form ready","document.querySelector('.owner-form input') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    await fill(cdp,".owner-form input[placeholder='Студия на Невском']","Synthetic 304 Branch");
+    await fill(cdp,".owner-form input[placeholder='Europe/Moscow']","Europe/Moscow");
+    let checkpoint=setupReplies.length;
+    await submitValidForm(cdp,".owner-form");
+    await requireDom(cdp,"#304 confirmed location UI","document.querySelector('.list-items')?.innerText.includes('Synthetic 304 Branch') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    const setupLocation=(await readSetupReply(checkpoint,"/locations","POST",201)).location;
+    await restoreConfirmed({suffix:"/locations",key:"locations",collection:"locations",name:setupLocation.displayName,id:setupLocation.id});
+    await button(cdp,"Услуги");
+    await waitForm(cdp,"#304 service form");
+    await fill(cdp,".owner-form input:not([type=number])","Synthetic 304 Service");
+    await evaluate(cdp,"(()=>{const n=document.querySelectorAll('.owner-form input[type=number]');n[0].value='45';n[0].dispatchEvent(new Event('input',{bubbles:true}));n[1].value='1200';n[1].dispatchEvent(new Event('input',{bubbles:true}));})()");
+    await fill(cdp,".owner-form input[name=post-service-buffer-minutes]","15");
+    checkpoint=setupReplies.length;
+    await submitValidForm(cdp,".owner-form");
+    await requireDom(cdp,"#304 confirmed service UI","document.querySelector('.list-items')?.innerText.includes('Synthetic 304 Service') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    const setupService=(await readSetupReply(checkpoint,"/services","POST",201)).service;
+    await restoreConfirmed({suffix:"/services",key:"services",collection:"services",name:setupService.displayName,id:setupService.id});
+    await button(cdp,"Мастера");
+    await requireDom(cdp,"#304 staff form ready","document.querySelectorAll('.owner-form select').length===2");
+    await fill(cdp,".owner-form select",setupLocation.id,"change");
+    await requireDom(cdp,"#304 staff service selected","[...document.querySelectorAll('.owner-form select')].some(s=>s.value==="+JSON.stringify(setupService.id)+")");
+    await evaluate(cdp,"(()=>{const n=document.querySelectorAll('.owner-form input');n[0].value='Synthetic 304 Staff';n[0].dispatchEvent(new Event('input',{bubbles:true}));n[1].value='Stylist';n[1].dispatchEvent(new Event('input',{bubbles:true}));})()");
+    checkpoint=setupReplies.length;
+    await submitValidForm(cdp,".owner-form");
+    await requireDom(cdp,"#304 confirmed staff UI","document.querySelector('.list-items')?.innerText.includes('Synthetic 304 Staff') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    const setupStaff=(await readSetupReply(checkpoint,"/staff","POST",201)).staff;
+    assert.ok(setupStaff.assignments.some(a=>a.locationId===setupLocation.id && a.serviceIds.includes(setupService.id)));
+    await fill(cdp,".staff-directory input[type=search]","Synthetic 304");
+    await fill(cdp,".owner-form input:nth-of-type(1)","Unsaved synthetic draft");
+    await requireDom(cdp,"#304 transient form and filter before F5","document.querySelector('.staff-directory input').value==='Synthetic 304' && document.querySelector('.owner-form input').value==='Unsaved synthetic draft'");
+    await restoreConfirmed({suffix:"/staff",key:"staff",collection:"staff",name:setupStaff.displayName,id:setupStaff.id});
+    const transient = await evaluate(cdp,"({filter:document.querySelector('.staff-directory input')?.value,form:document.querySelector('.owner-form input')?.value})");
+    assert.deepEqual(transient,{filter:"",form:""});
+    console.log("CHECK #304 ordinary F5 resets unsaved Staff draft and search filter; confirmed record restored from API");
+    const finalSetup=await setupState();
+    assert.equal(finalSetup.locations.length,2);
+    assert.equal(finalSetup.services.length,1);
+    assert.equal(finalSetup.staff.length,1);
+    assert.equal(finalSetup.location_receipts,setupBaseline.location_receipts+1);
+    assert.equal(finalSetup.service_receipts,setupBaseline.service_receipts+1);
+    assert.equal(finalSetup.staff_receipts,setupBaseline.staff_receipts+1);
+    assert.equal(setupWrites,3);
+    console.log("PASS #304 confirmed setup baseline: one new Location, Service and Staff receipt each; no replay after F5");
     await writeRealVisualManifest(cdp);
     console.log("PASS integrated real owner/customer browser: direct owner routes and history navigation, fresh protected reads and fail-closed revocation, Overview + Location + Service create/edit + Staff + ShiftPlan, staging activation/publication, real client catalog and opt-in Booking, PostgreSQL restart persistence, logout and 4 viewports.");
   } finally {
@@ -3799,6 +4090,6 @@ async function main() {
 
 // Avoid printing network bodies, env, tokens or browser DOM after failures.
 main().catch((error) => {
-  console.error("Real owner browser smoke failed: " + error.message);
+  console.error("Real owner browser smoke failed: " + (error.stack ?? error.message));
   process.exitCode = 1;
 });
