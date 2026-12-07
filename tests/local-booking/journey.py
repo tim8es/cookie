@@ -121,6 +121,7 @@ with smtplib.SMTP('127.0.0.1',{smtp_port},timeout=5) as smtp:
                 assert isinstance(token,str) and token.startswith("is_")
                 return page,token
 
+            print("STAGE owner-setup",flush=True)
             owner,owner_token=signup("Я представляю бизнес")
             if owner.get_by_role("button",name="Я представляю бизнес",exact=True).is_visible():
                 owner.get_by_role("button",name="Я представляю бизнес",exact=True).click()
@@ -136,6 +137,7 @@ with smtplib.SMTP('127.0.0.1',{smtp_port},timeout=5) as smtp:
             if seeded.returncode != 0: raise RuntimeError("synthetic fixture seed failed: "+seeded.stderr)
             fixture=json.loads(seeded.stdout)
             service_id,staff_id=fixture["serviceId"],fixture["staffId"]
+            print("STAGE owner-publish",flush=True)
             owner.goto(origin)
             button=owner.get_by_role("button",name="Опубликовать ссылку",exact=True)
             for _ in range(70):
@@ -177,6 +179,7 @@ with smtplib.SMTP('127.0.0.1',{smtp_port},timeout=5) as smtp:
             unknown_page.get_by_text("Запись недоступна.",exact=True).wait_for()
             unknown_context.close()
             print("PASS ordinary owner UI published and copied the persistent link",flush=True)
+            print("STAGE client-clean-context",flush=True)
             ctx=browser.new_context(locale="ru-RU",timezone_id="UTC",device_scale_factor=1,color_scheme="light")
             assert not ctx.cookies()
             customer=ctx.new_page()
@@ -187,6 +190,7 @@ with smtplib.SMTP('127.0.0.1',{smtp_port},timeout=5) as smtp:
             customer.get_by_role("button",name="Показать время").click()
             customer.get_by_label("Доступное время").select_option("2090-03-01T09:00:00.000Z")
             click=lambda label:customer.get_by_role("button",name=label,exact=True).click()
+            print("STAGE client-auth-and-selection",flush=True)
             click("Продолжить ко входу")
             subprocess.run(["node",str(root/"fixture-update.mjs")],cwd=repo,env=dict(env,SERVICE_ID=service_id),check=True)
             address=secrets.token_hex(10)+"@example.invalid"
@@ -211,12 +215,15 @@ with smtplib.SMTP('127.0.0.1',{smtp_port},timeout=5) as smtp:
             click("Продолжить как клиент")
             customer.get_by_role("heading",name="Подтверждение записи").wait_for()
             customer.get_by_text("Цена: 120 ₽").wait_for()
+            print("STAGE client-confirm",flush=True)
             with customer.expect_response(lambda r:r.url.endswith("/book") and r.request.method=="POST") as result:
                 click("Подтвердить запись")
             assert result.value.status==201
             receipt=result.value.json()
             booking=receipt["bookingId"]
             assert receipt["status"]=="Confirmed" and receipt["priceKopecks"]=="12000"
+            print("CHECK client-confirmed-201-revalidated-price",flush=True)
+            print("STAGE publication-replay",flush=True)
             wrong_owner_status,_=api_json("/v1/organizations/"+tenant+"/booking-link",customer_token,"POST",{},str(uuid.uuid4()))
             assert wrong_owner_status==403
             keys=[str(uuid.uuid4()),str(uuid.uuid4())]
@@ -229,6 +236,7 @@ with smtplib.SMTP('127.0.0.1',{smtp_port},timeout=5) as smtp:
             replay=concurrent_publish(keys[0])
             assert replay[1]["publication"]["id"]==publication_id
 
+            print("STAGE client-history",flush=True)
             customer.get_by_text(booking,exact=True).wait_for()
             capture(customer,"customer-receipt",customer.get_by_text(booking,exact=True))
             customer.get_by_role("link",name="Мои записи").click()
@@ -238,6 +246,8 @@ with smtplib.SMTP('127.0.0.1',{smtp_port},timeout=5) as smtp:
             record=customer.locator('.customer-history li[data-booking-id="'+booking+'"]')
             record.wait_for(state="attached")
             assert booking in record.locator('.history-id').text_content()
+            print("CHECK client-history-matched",flush=True)
+            print("STAGE revoke-reissue",flush=True)
             owner.goto(origin)
             revoke_button=owner.get_by_role("button",name="Отозвать ссылку",exact=True)
             for _ in range(70):
@@ -261,6 +271,7 @@ with smtplib.SMTP('127.0.0.1',{smtp_port},timeout=5) as smtp:
                 race_result=race.result(timeout=15)
             assert race_result[0] in (201,404),race_result
             race_booking_id=race_result[1].get("bookingId") if race_result[0]==201 else None
+            print("CHECK race-booked" if race_result[0]==201 else "CHECK race-revoked",flush=True)
             owner.get_by_text("Ссылка отозвана. Старый адрес больше не работает.",exact=True).wait_for()
             old_status,_=api_json("/v1/public/booking/"+publication_id,owner_token)
             assert old_status==404
@@ -278,6 +289,7 @@ with smtplib.SMTP('127.0.0.1',{smtp_port},timeout=5) as smtp:
             customer.get_by_text("Запись недоступна.",exact=True).wait_for()
             saved=api_json("/v1/organizations/"+tenant+"/staging-customer-history",customer_token)
             assert saved[0]==200 and {booking, *([race_booking_id] if race_booking_id else [])}.issubset({item["bookingId"] for item in saved[1]["bookings"]})
+            print("STAGE owner-calendar",flush=True)
             owner.goto(origin+"/calendar")
             calendar=owner.locator('.owner-calendar')
             if not calendar.is_visible():
@@ -292,12 +304,19 @@ with smtplib.SMTP('127.0.0.1',{smtp_port},timeout=5) as smtp:
             owner_card.get_by_role("button",name="Подробнее",exact=True).click()
             owner_card.locator("dl").wait_for()
             assert "09:00" in owner_card.locator("dl").inner_text()
+            print("CHECK first-calendar-detail-matched",flush=True)
             if race_booking_id:
+                # The first native modal blocks background controls until explicitly closed.
+                owner_card.locator("dialog[open]").get_by_role("button",name="Закрыть карточку",exact=True).click()
+                owner_card.locator("dialog[open]").wait_for(state="hidden")
+                print("CHECK first-calendar-modal-closed",flush=True)
+                print("STAGE second-calendar-detail",flush=True)
                 race_card=calendar.locator('.owner-booking-detail[data-booking-id="'+race_booking_id+'"]')
                 race_card.wait_for(state="attached")
                 race_card.get_by_role("button",name="Подробнее",exact=True).click()
                 race_card.locator("dl").wait_for()
                 assert "09:30" in race_card.locator("dl").inner_text()
+                print("CHECK second-calendar-detail-matched",flush=True)
             Path(os.environ["BOOKING_RESULT"]).write_text(booking+"\n"+(race_booking_id or ""))
             print("PASS owner revoke/reissue generated new link; old link denied; existing booking remains in client history and owner calendar",flush=True)
             manifest=dict(sha=subprocess.check_output(["git","rev-parse","HEAD"],cwd=repo,text=True).strip(),
