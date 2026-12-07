@@ -3618,11 +3618,20 @@ async function main() {
     script = await loadAndEnterTelegram(cdp, origin, signedProof(botToken,onboardingUserId), script, "business");
     await requireDom(cdp,"#304 synthetic owner account",
       "document.querySelector('.real-owner-nav') || document.querySelector('.identity-organization-list')?.innerText.includes("+JSON.stringify(onboardingOrganization)+")");
-    if (!await evaluate(cdp,"Boolean(document.querySelector('.real-owner-nav'))"))
-      await evaluate(cdp,"[...document.querySelectorAll('.identity-organization-list button')].find(b=>b.textContent.includes("+JSON.stringify(onboardingOrganization)+")&&!b.disabled).click()");
-    await requireOverview(cdp);
+    if (!await evaluate(cdp,"Boolean(document.querySelector('.real-owner-nav'))")) {
+      const chooseSalon = "[...document.querySelectorAll('.identity-organization-list button')].find(b=>b.textContent.includes("+JSON.stringify(onboardingOrganization)+")&&!b.disabled&&b.getClientRects().length)";
+      await requireDom(cdp,"#304 enabled synthetic salon choice","Boolean("+chooseSalon+")");
+      await evaluate(cdp,"("+chooseSalon+").click()");
+    }
+    // Selecting an organization is asynchronous. Wait for the actual
+    // authorized workspace and its reachable navigation, not the chooser.
+    await requireDom(cdp,"#304 owner workspace navigation ready",
+      "document.querySelector('.real-owner-nav') && [...document.querySelectorAll('.real-owner-nav button[data-screen=home]')].some(b=>!b.disabled&&b.getClientRects().length)");
+    await button(cdp,"Обзор");
+    // requireOverview() is specific to the other seeded salon, not this one.
     await requireDom(cdp,"#304 same synthetic salon",
-      "document.querySelector('[data-component=PageHeader]')?.innerText.includes("+JSON.stringify(onboardingOrganization)+")");
+      "document.querySelector('[data-component=PageHeader] h1')?.textContent.trim()==='Обзор' && document.querySelector('[data-component=PageHeader]')?.innerText.includes("+JSON.stringify(onboardingOrganization)+") && document.querySelector('.list-items')?.innerText.includes("+JSON.stringify(onboardingLocation)+")");
+    console.log("PASS #304 authenticated synthetic owner workspace and original branch loaded");
     // Reload must use the real browser session, not replay a synthetic SDK proof.
     await cdp.send("Page.removeScriptToEvaluateOnNewDocument",{identifier:script});
     script = undefined;
