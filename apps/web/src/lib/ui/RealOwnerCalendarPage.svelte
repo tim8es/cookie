@@ -607,6 +607,12 @@
     padding-inline: 8px;
     white-space: nowrap;
   }
+  /* Do not interpolate responsive control geometry (Button uses transition-all).
+     Keep color/focus feedback, including while entering or leaving mobile Day. */
+  .owner-calendar-is-day .calendar-toolbar :global(button[data-slot="button"]),
+  .owner-calendar-is-day .calendar-date-strip :global(button[data-slot="button"]) {
+    transition-property: color, background-color, border-color, box-shadow;
+  }
   @media (max-width: 360px) {
     /* Classic scrollbar reduces clientWidth below the legacy body minimum.
        Only relax it while this verified day screen is mounted. */

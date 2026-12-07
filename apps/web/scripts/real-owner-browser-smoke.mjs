@@ -302,6 +302,40 @@ async function measureB04Document(cdp, width, probeLegacy = false) {
   return geometry;
 }
 
+// Capture matched rules from the compiled page itself, not a source-only guess.
+async function inspectB04SegmentCascade(cdp, width) {
+  await cdp.send("DOM.enable");
+  await cdp.send("CSS.enable");
+  const {root}=await cdp.send("DOM.getDocument");
+  const {nodeId}=await cdp.send("DOM.querySelector",{nodeId:root.nodeId,
+    selector:'.owner-calendar-is-day .calendar-toolbar .rhythm-segment[data-component="Segment"] > button[data-slot="button"][aria-pressed="true"]'});
+  assert.ok(nodeId,"B-04 selected native Segment button must match the exact Day selector");
+  const [matched,computed]=await Promise.all([
+    cdp.send("CSS.getMatchedStylesForNode",{nodeId}),
+    cdp.send("CSS.getComputedStyleForNode",{nodeId}),
+  ]);
+  const relevant=name=>/^(height|min-height|min-block-size|box-sizing|padding(?:-block(?:-start|-end)?|-top|-bottom)?|transition(?:-property|-duration|-timing-function)?)$/.test(name);
+  const rules=(matched.matchedCSSRules??[]).map(({rule,matchingSelectors})=>({
+    selector:rule.selectorList.text,matchingSelectors:matchingSelectors.map(i=>rule.selectorList.selectors[i]?.text),
+    origin:rule.origin,styleSheetId:rule.styleSheetId,range:rule.style.range,
+    media:rule.media?.map(m=>({text:m.text,active:m.mediaList?.map(q=>q.active)})),
+    declarations:rule.style.cssProperties.filter(p=>!p.disabled&&p.parsedOk!==false&&relevant(p.name))
+      .map(p=>({name:p.name,value:p.value,important:p.important??false})),
+  })).filter(r=>r.declarations.length);
+  const values=Object.fromEntries(computed.computedStyle.filter(p=>relevant(p.name)).map(p=>[p.name,p.value]));
+  console.log("B04_SEGMENT_CASCADE "+JSON.stringify({width,computed:values,rules}));
+  assert.equal(values["box-sizing"],"border-box");
+  assert.equal(values["transition-property"],"color, background-color, border-color, box-shadow");
+  if(width<=600){
+    assert.equal(values["min-height"],"44px");
+    assert.equal(values["min-block-size"],"44px");
+    assert.ok(rules.some(r=>r.selector.includes("owner-calendar-is-day")&&r.selector.includes("rhythm-segment")&&
+      r.declarations.some(p=>p.name==="min-height"&&p.value==="44px")),
+      "B-04 compiled Day Segment rule must match the actual native button");
+  }
+  return {computed:values,rules};
+}
+
 async function captureRealVisual(cdp, key) {
   assert.ok(Object.hasOwn(visualStates,key),"Unknown visual evidence state");
   const previous = await evaluate(cdp,"({width:innerWidth,height:innerHeight,x:scrollX,y:scrollY})");
@@ -309,6 +343,22 @@ async function captureRealVisual(cdp, key) {
   try {
     for (const [width,height] of captureWidths(key)) {
       await viewport(cdp,width,height);
+      if(key==="B-04-day-visits"&&width<=600){
+        // Check the first rendered frame after resizing, before any capture
+        // work or transition settling; no waiting for 44px to become true.
+        const resized=await evaluate(cdp,`(async()=>{
+          await new Promise(r=>requestAnimationFrame(r));
+          const buttons=[...document.querySelectorAll('.owner-calendar-is-day .calendar-toolbar .rhythm-segment > button[data-slot="button"]')];
+          return buttons.map(b=>({name:b.textContent.trim(),height:b.getBoundingClientRect().height,
+            minHeight:getComputedStyle(b).minHeight,transition:getComputedStyle(b).transitionProperty,
+            animations:b.getAnimations().map(a=>({property:a.transitionProperty??null,playState:a.playState}))}));
+        })()`);
+        console.log("B04_SEGMENT_FIRST_FRAME "+JSON.stringify({width,buttons:resized}));
+        assert.equal(resized.length,3);
+        assert.ok(resized.every(b=>b.height>=44&&b.minHeight==="44px"&&
+          !b.animations.some(a=>["height","min-height","min-block-size","padding-top","padding-bottom"].includes(a.property))),
+          "B-04 Day Segment must remain at least 44px immediately after resize: "+JSON.stringify(resized));
+      }
       if(key==="B-04-day-visits"){
         // Match the prototype's responsive disclosure using the real UI control.
         const expanded=width===1366;
@@ -375,7 +425,9 @@ async function captureRealVisual(cdp, key) {
           wordsFit:node.matches("button")?wordsFit(node):true,
           computed:{height:getComputedStyle(node).height,minHeight:getComputedStyle(node).minHeight,
             minBlockSize:getComputedStyle(node).minBlockSize,boxSizing:getComputedStyle(node).boxSizing,
-            paddingBlockStart:getComputedStyle(node).paddingBlockStart,paddingBlockEnd:getComputedStyle(node).paddingBlockEnd}});
+            paddingBlockStart:getComputedStyle(node).paddingBlockStart,paddingBlockEnd:getComputedStyle(node).paddingBlockEnd,
+            transitionProperty:getComputedStyle(node).transitionProperty,transitionDuration:getComputedStyle(node).transitionDuration},
+          animations:node.getAnimations().map(a=>({property:a.transitionProperty??null,playState:a.playState}))});
         const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),navTop,
           topControls:{
             header:box(document.querySelector('[data-component="PageHeader"]')),
@@ -441,7 +493,8 @@ async function captureRealVisual(cdp, key) {
             "B-04 all seven dates must fit the date strip: "+JSON.stringify(controls));
         }
         console.log("B04_TOP_CONTROLS "+JSON.stringify({width,controls}));
-        topOfPage={file,scrollAnchor:"page-start",dayGeometry:top.dayGeometry,documentGeometry};
+        const segmentCascade=await inspectB04SegmentCascade(cdp,width);
+        topOfPage={file,scrollAnchor:"page-start",dayGeometry:top.dayGeometry,documentGeometry,segmentCascade};
       }
       const metadata=await measure(key==="B-04-day-visits"?anchor:null);
       assert.equal(metadata.width,width);
