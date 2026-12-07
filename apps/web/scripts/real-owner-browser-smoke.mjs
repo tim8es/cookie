@@ -2837,6 +2837,30 @@ async function main() {
           populated:populated.map(d=>({date:d.dataset.day,count:d.querySelector('span').textContent.trim()})),
           emptyLabels:days.filter(d=>!d.querySelector('span')).every(d=>d.getAttribute('aria-label').endsWith('записей: 0'))};
       })()`);
+      const toolbar=await evaluate(cdp,`(()=>{
+        const root=document.querySelector(".owner-calendar-is-month"),bar=root.querySelector(".calendar-toolbar");
+        const rect=n=>{const {left,top,right,bottom,width,height}=n.getBoundingClientRect();return {left,top,right,bottom,width,height};};
+        const nodes=[bar.querySelector("select"),bar.querySelector(".day-branch-tools button"),bar.querySelector(".day-date-controls button:first-child"),
+          bar.querySelector('input[type="month"]'),bar.querySelector(".day-date-controls button:last-child"),...bar.querySelectorAll('[data-component="Segment"] button')];
+        return {bar:rect(bar),grid:rect(root.querySelector(".owner-month-grid")),usable:document.documentElement.clientWidth,
+          month:nodes[3].value,monthLabel:nodes[3].labels?.[0]?.textContent.trim(),selected:nodes[7].getAttribute("aria-pressed"),
+          controls:nodes.map(n=>({bounds:rect(n),enabled:!n.disabled,tabIndex:n.tabIndex,visible:n.checkVisibility(),fits:n.scrollWidth<=n.clientWidth+1})),
+          scrollWidth:document.documentElement.scrollWidth};
+      })()`);
+      assert.equal(toolbar.month,date.slice(0,7),"Month picker preserves server-selected month");
+      assert.equal(toolbar.monthLabel,"Месяц");
+      assert.equal(toolbar.selected,"true");
+      assert.ok(toolbar.controls.every(c=>c.enabled&&c.tabIndex===0&&c.visible&&c.fits&&c.bounds.height>=44&&c.bounds.width>=44&&
+        c.bounds.left>=-1&&c.bounds.right<=toolbar.usable+1),"Month toolbar retains eight reachable 44px controls: "+JSON.stringify(toolbar));
+      if(width<=600){
+        const [branch,today,prev,month,next,day,week,segmentMonth]=toolbar.controls.map(c=>c.bounds);
+        assert.ok(Math.abs(branch.top-today.top)<=1&&Math.abs(prev.top-month.top)<=1&&Math.abs(next.top-month.top)<=1&&
+          Math.abs(day.top-week.top)<=1&&Math.abs(day.top-segmentMonth.top)<=1&&branch.bottom<=prev.top&&prev.bottom<=day.top,
+          "Month controls share the three compact rows of the RC9.4-derived Day layout: "+JSON.stringify(toolbar));
+        assert.ok(toolbar.bar.height<=200&&toolbar.scrollWidth<=toolbar.usable+1,
+          "Month toolbar must no longer occupy most of the mobile viewport or overflow: "+JSON.stringify(toolbar));
+      }
+      console.log("B04_MONTH_TOOLBAR "+JSON.stringify({width,toolbar}));
       assert.equal(geometry.columns,7,"Month grid has seven columns");
       assert.equal(geometry.gap,"0px","Month grid is continuous");
       assert.ok(geometry.minimumHeight>=44,"Month day targets remain at least 44px tall");

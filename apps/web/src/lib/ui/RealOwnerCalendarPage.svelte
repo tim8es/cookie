@@ -346,7 +346,7 @@
   </div>
 {/snippet}
 
-<section bind:this={calendarRoot} tabindex="-1" class="owner-calendar" class:card={monthMode || days !== 1} class:owner-calendar-is-day={!monthMode && days === 1} class:owner-calendar-is-week={!monthMode && days === 7} aria-label="Календарь записей владельца">
+<section bind:this={calendarRoot} tabindex="-1" class="owner-calendar" class:card={monthMode || days !== 1} class:owner-calendar-is-day={!monthMode && days === 1} class:owner-calendar-is-week={!monthMode && days === 7} class:owner-calendar-is-month={monthMode} aria-label="Календарь записей владельца">
   {#if dayMetricsReady && data}
     <div class="calendar-day-metrics">
       <MetricStrip bind:this={dayMetricStrip} label="Показатели дня филиала"
@@ -360,7 +360,7 @@
     <div class="calendar-day-card" class:card={!monthMode && days === 1}>
   {#if branches.length}
     <div class="calendar-toolbar">
-      {#if !monthMode && days === 1}
+      {#if monthMode || days === 1}
         <div class="calendar-move day-date-navigation" role="group" aria-label="Навигация по датам">
           <div class="day-branch-tools">
             {@render calendarBranchField()}
@@ -369,8 +369,13 @@
           <div class="day-date-controls">
             <Button type="button" variant="outline" aria-label="Предыдущий период" onclick={() => move(-1)} disabled={expired || !!lockedBookingId}>‹</Button>
             <label class="field day-date-field">
-              <span class="sr-only">Начало периода</span>
-              {@render calendarDateInput()}
+              {#if monthMode}
+                <span class="sr-only">Месяц</span>
+                <Input type="month" value={date.slice(0, 7)} min="2000-01" max="2099-12" onchange={(event) => { if (!lockedBookingId && isCalendarMonth(event.currentTarget.value)) { date = event.currentTarget.value + "-01"; void load(true); } }} disabled={expired || !!lockedBookingId} required />
+              {:else}
+                <span class="sr-only">Начало периода</span>
+                {@render calendarDateInput()}
+              {/if}
             </label>
             <Button type="button" variant="outline" aria-label="Следующий период" onclick={() => move(1)} disabled={expired || !!lockedBookingId}>›</Button>
           </div>
@@ -382,15 +387,9 @@
         {@render calendarTodayButton()}
         <Button type="button" variant="outline" aria-label="Следующий период" onclick={() => move(1)} disabled={expired || !!lockedBookingId}>Вперёд</Button>
       </div>
-      {#if monthMode}
-        <label class="field">Месяц
-          <Input type="month" value={date.slice(0, 7)} min="2000-01" max="2099-12" onchange={(event) => { if (!lockedBookingId && isCalendarMonth(event.currentTarget.value)) { date = event.currentTarget.value + "-01"; void load(true); } }} disabled={expired || !!lockedBookingId} required />
-        </label>
-      {:else}
       <label class="field">Начало периода
         {@render calendarDateInput()}
       </label>
-      {/if}
       {/if}
       <Segment label="Период календаря"
         options={[
@@ -737,15 +736,15 @@
   }
   /* RC9.4 compact day controls. Keep the real controls, DOM order and
      native date picker; scope every override to the day view. */
-  .owner-calendar-is-day .calendar-toolbar {
+  :is(.owner-calendar-is-day, .owner-calendar-is-month) .calendar-toolbar {
     padding: 8px 0;
     gap: 8px;
   }
-  .owner-calendar-is-day .calendar-toolbar .field {
+  :is(.owner-calendar-is-day, .owner-calendar-is-month) .calendar-toolbar .field {
     margin: 0;
     gap: 4px;
   }
-  .owner-calendar-is-day .calendar-move :global(button) {
+  :is(.owner-calendar-is-day, .owner-calendar-is-month) .calendar-move :global(button) {
     font-size: 12px;
     padding-inline: 8px;
     white-space: nowrap;
@@ -753,7 +752,7 @@
   /* RC9.4 calendar() (line 1190): previous / current date / next share
      one row. Preserve the native date picker and Today's real action;
      put Today beside the existing branch field instead of adding a row. */
-  .owner-calendar-is-day .day-date-navigation {
+  :is(.owner-calendar-is-day, .owner-calendar-is-month) .day-date-navigation {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(228px, 1.3fr);
     align-items: end;
@@ -769,30 +768,30 @@
   }
   .day-branch-tools { grid-template-columns: minmax(0, 1fr) max-content; }
   .day-date-controls { grid-template-columns: 44px minmax(0, 1fr) 44px; }
-  .owner-calendar-is-day .day-date-navigation .field { width: 100%; }
-  .owner-calendar-is-day .day-date-navigation .day-date-field { gap: 0; }
-  .owner-calendar-is-day .day-date-navigation :global(button),
-  .owner-calendar-is-day .day-date-navigation :global(input[type="date"]),
-  .owner-calendar-is-day .day-date-navigation select {
+  :is(.owner-calendar-is-day, .owner-calendar-is-month) .day-date-navigation .field { width: 100%; }
+  :is(.owner-calendar-is-day, .owner-calendar-is-month) .day-date-navigation .day-date-field { gap: 0; }
+  :is(.owner-calendar-is-day, .owner-calendar-is-month) .day-date-navigation :global(button),
+  :is(.owner-calendar-is-day, .owner-calendar-is-month) .day-date-navigation :global(input:is([type="date"], [type="month"])),
+  :is(.owner-calendar-is-day, .owner-calendar-is-month) .day-date-navigation select {
     box-sizing: border-box;
     min-width: 0;
     min-height: 44px;
     min-block-size: 44px;
     height: auto;
   }
-  .owner-calendar-is-day .day-date-navigation :global(input[type="date"]) {
+  :is(.owner-calendar-is-day, .owner-calendar-is-month) .day-date-navigation :global(input:is([type="date"], [type="month"])) {
     padding: 4px;
     font-size: 12px;
   }
-  .owner-calendar-is-day .day-branch-tools select {
+  :is(.owner-calendar-is-day, .owner-calendar-is-month) .day-branch-tools select {
     padding-inline: 6px;
     font-size: 12px;
   }
-  .owner-calendar-is-day .day-branch-tools :global(button) {
+  :is(.owner-calendar-is-day, .owner-calendar-is-month) .day-branch-tools :global(button) {
     min-width: 44px;
     padding-inline: 6px;
   }
-  .owner-calendar-is-day .day-date-controls :global(button) {
+  :is(.owner-calendar-is-day, .owner-calendar-is-month) .day-date-controls :global(button) {
     width: 44px;
     min-width: 44px;
     padding: 0;
@@ -803,20 +802,20 @@
      controls; allow the existing flex wrap when the rail leaves less room.
      Do not change the verified mobile three-row layout. */
   @media (min-width: 1100px) {
-    .owner-calendar-is-day .day-date-navigation {
+    :is(.owner-calendar-is-day, .owner-calendar-is-month) .day-date-navigation {
       flex: 1 1 420px;
       width: auto;
       min-width: min(100%, 420px);
       grid-template-columns: minmax(0, 1fr) minmax(229px, 1.3fr);
     }
-    .owner-calendar-is-day .calendar-toolbar :global(.rhythm-segment[data-component="Segment"]) {
+    :is(.owner-calendar-is-day, .owner-calendar-is-month) .calendar-toolbar :global(.rhythm-segment[data-component="Segment"]) {
       flex: 0 0 auto;
       flex-wrap: nowrap;
       gap: 2px;
       padding: 3px;
       max-width: 100%;
     }
-    .owner-calendar-is-day .calendar-toolbar :global(.rhythm-segment[data-component="Segment"] > button[data-slot="button"]) {
+    :is(.owner-calendar-is-day, .owner-calendar-is-month) .calendar-toolbar :global(.rhythm-segment[data-component="Segment"] > button[data-slot="button"]) {
       box-sizing: border-box;
       min-width: 44px;
       min-height: 44px;
@@ -829,14 +828,14 @@
   }
   /* Do not interpolate responsive control geometry (Button uses transition-all).
      Keep color/focus feedback, including while entering or leaving mobile Day. */
-  .owner-calendar-is-day .calendar-toolbar :global(button[data-slot="button"]),
+  :is(.owner-calendar-is-day, .owner-calendar-is-month) .calendar-toolbar :global(button[data-slot="button"]),
   .owner-calendar-is-day .calendar-date-strip :global(button[data-slot="button"]) {
     transition-property: color, background-color, border-color, box-shadow;
   }
   @media (max-width: 360px) {
     /* Classic scrollbar reduces clientWidth below the legacy body minimum.
        Only relax it while this verified day screen is mounted. */
-    :global(body:has(.verified-owner-shell .owner-calendar-is-day)) {
+    :global(body:has(.verified-owner-shell :is(.owner-calendar-is-day, .owner-calendar-is-month))) {
       min-width: 0;
     }
   }
@@ -864,18 +863,18 @@
       padding: 12px 10px;
       border-bottom: 1px solid var(--rhythm-line);
     }
-    .owner-calendar-is-day .calendar-toolbar {
+    :is(.owner-calendar-is-day, .owner-calendar-is-month) .calendar-toolbar {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
       align-items: stretch;
     }
-    .owner-calendar-is-day .calendar-toolbar .field {
+    :is(.owner-calendar-is-day, .owner-calendar-is-month) .calendar-toolbar .field {
       width: 100%;
     }
-    .owner-calendar-is-day .day-date-navigation {
+    :is(.owner-calendar-is-day, .owner-calendar-is-month) .day-date-navigation {
       grid-template-columns: minmax(0, 1fr);
     }
-    .owner-calendar-is-day .calendar-toolbar :global([data-component="Segment"]) {
+    :is(.owner-calendar-is-day, .owner-calendar-is-month) .calendar-toolbar :global([data-component="Segment"]) {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
       min-width: 0;
@@ -884,7 +883,7 @@
     }
     /* Target the actual Rhythm Button slot, not only its element tag.
        Preserve a 44px minimum even when the shared Segment uses 40px. */
-    .owner-calendar-is-day .calendar-toolbar :global(.rhythm-segment[data-component="Segment"] > button[data-slot="button"]) {
+    :is(.owner-calendar-is-day, .owner-calendar-is-month) .calendar-toolbar :global(.rhythm-segment[data-component="Segment"] > button[data-slot="button"]) {
       min-width: 0;
       box-sizing: border-box;
       height: auto;
@@ -910,6 +909,7 @@
     .owner-calendar-is-day .calendar-date-strip :global(.rhythm-day small) {
       font-size: 10px;
     }
+    .owner-calendar-is-month { padding: 12px; }
     .owner-calendar-is-week {
       padding: 12px;
     }
