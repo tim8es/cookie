@@ -1,0 +1,99 @@
+name: F1 public booking lifecycle (#222)
+
+on:
+  pull_request:
+    branches:
+      - integration/f1-b04-public-setup-acceptance-on-574
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  positive-public-booking:
+    if: github.head_ref == 'test/f1-222-public-lifecycle-on-583'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "26"
+      - name: Verify exact product tree and build runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD^)" = b7f75b2ab76e7f43fdb2f7e2a2e5e5952c3b2c29
+          git diff --exit-code b7f75b2ab76e7f43fdb2f7e2a2e5e5952c3b2c29 HEAD -- . ':!.github/workflows/f1-public-booking-lifecycle.yml' ':!tests/local-booking/journey.py' ':!tests/local-booking/run.sh'
+          bash scripts/ci/f1-gates.sh install
+          pnpm build:runtime
+      - name: Prepare isolated tools (no project dependency changes)
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/kuki-public-booking-tools"
+          mkdir -m 700 "$tools"
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --save-exact @sparticuz/chromium@140.0.0
+          python -m pip install --disable-pip-version-check --target "$tools/mail-test" playwright==1.55.0 aiosmtpd==1.4.6
+          test "$(id -u)" -ne 0
+          test -x /usr/lib/postgresql/16/bin/initdb
+          test -x /usr/lib/postgresql/16/bin/pg_ctl
+          /usr/lib/postgresql/16/bin/postgres --version
+          PYTHONPATH="$tools/mail-test" python -c 'import aiosmtpd, playwright.sync_api'
+      - name: Ordinary public lifecycle on disposable loopback PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tools="$RUNNER_TEMP/kuki-public-booking-tools"
+          log=$(mktemp "$RUNNER_TEMP/kuki-public-lifecycle-log.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          status=0
+          KUKI_PUBLIC_LIFECYCLE_ONLY=1 KUKI_TEST_TOOLS_DIR="$tools" KUKI_TEST_PG_BIN=/usr/lib/postgresql/16/bin \
+            bash tests/local-booking/run.sh >"$log" 2>&1 || status=$?
+          python - "$log" <<'PY'
+          import re, sys
+          markers = {
+              "STAGE public-lifecycle-baseline",
+              "STAGE public-lifecycle-create",
+              "STAGE public-lifecycle-history",
+              "STAGE public-lifecycle-move",
+              "STAGE public-lifecycle-cancel",
+              "CHECK lifecycle-public-create-and-occupied-original",
+              "CHECK lifecycle-same-id-in-history-and-owner-calendar",
+              "CHECK lifecycle-move-same-id-and-public-slot-swap",
+              "CHECK lifecycle-cancel-same-id-calendar-and-public-slots-restored",
+              "PASS #222 public UI create-history-move-cancel with one durable cancelled Booking",
+          }
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as source:
+              for raw in source:
+                  line = raw.strip()
+                  if line in markers:
+                      print(line)
+                  elif re.fullmatch(r'File "[^"]*/tests/local-booking/journey\.py", line \d+, in [a-zA-Z_<>]+', line):
+                      print("DIAG journey.py line=" + re.search(r'line (\d+)', line)[1])
+                  elif re.match(r'^(?:playwright\._impl\._errors\.)?(TimeoutError|AssertionError|RuntimeError|CalledProcessError)(?::|$)', line):
+                      print("DIAG exception=" + re.match(r'^(?:playwright\._impl\._errors\.)?(\w+)', line)[1])
+          PY
+          test "$status" -eq 0
+          for marker in \
+            'CHECK lifecycle-public-create-and-occupied-original' \
+            'CHECK lifecycle-same-id-in-history-and-owner-calendar' \
+            'CHECK lifecycle-move-same-id-and-public-slot-swap' \
+            'CHECK lifecycle-cancel-same-id-calendar-and-public-slots-restored' \
+            'PASS #222 public UI create-history-move-cancel with one durable cancelled Booking'; do
+            grep -Fxq "$marker" "$log"
+          done
