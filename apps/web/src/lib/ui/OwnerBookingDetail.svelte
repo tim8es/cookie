@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, tick, type Snippet } from "svelte";
   import { Button } from "../components/ui/button/index.js";
   import VisitRow from "../components/rhythm/VisitRow.svelte";
   import type { VisitDisplay } from "../components/rhythm/contracts.js";
@@ -26,6 +26,8 @@
   export let releaseLock: () => void = () => {};
   export let mutationBlocked = false;
   export let calendarVisit: VisitDisplay | undefined = undefined;
+  // Day can present the same native disclosure as a full record.
+  export let triggerContent: Snippet<[boolean]> | undefined = undefined;
 
   export let getCalendarFocus: () => HTMLElement | null = () => null;
   let detailRoot: HTMLDivElement;
@@ -356,7 +358,11 @@
       disabled={disabled || cancelBusy || cancelUncertain || moveBusy || moveUncertain} />
   {:else}
   <Button type="button" variant="outline" aria-expanded={open} onclick={() => open ? requestClose() : void load()} disabled={disabled || cancelBusy || cancelUncertain || moveBusy || moveUncertain}>
-    {open ? "Скрыть детали" : "Подробнее"}
+    {#if triggerContent}
+      {@render triggerContent(open)}
+    {:else}
+      {open ? "Скрыть детали" : "Подробнее"}
+    {/if}
   </Button>
   {/if}
   {#if presentationMounted}

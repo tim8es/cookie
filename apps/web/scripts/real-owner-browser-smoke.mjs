@@ -486,11 +486,13 @@ async function captureRealVisual(cdp, key, metricStorageKey) {
               const button=row.querySelector(".owner-booking-detail > button");
               const content=row.querySelector(".day-visit-content");
               return {bounds:box(row),service:content.querySelector("strong")?.textContent.trim(),
-                staff:content.querySelector("p:nth-of-type(1)")?.textContent.trim(),
-                interval:content.querySelector("p:nth-of-type(2)")?.textContent.trim(),
-                price:content.querySelector("p:nth-of-type(3)")?.textContent.trim(),
+                staff:content.querySelector(".day-visit-staff")?.textContent.trim(),
+                interval:content.querySelector(".day-visit-interval")?.textContent.trim(),
+                price:content.querySelector(".day-visit-price")?.textContent.trim(),
                 status:content.querySelector(".status-pill")?.textContent.trim(),
-                action:button?control(button):null,
+                action:button?{...control(button),wholeRecord:button.contains(content)&&
+                  !button.querySelector("button,a,input,select,textarea,[tabindex],[contenteditable]")&&
+                  button.getAttribute("aria-expanded")==="false"}:null,
                 fits:row.scrollWidth<=row.clientWidth+1&&content.scrollWidth<=content.clientWidth+1};
             })
           },
@@ -563,7 +565,8 @@ async function captureRealVisual(cdp, key, metricStorageKey) {
         assert.equal(composition.events.length,dayFixture.visits.length);
         assert.deepEqual(composition.events.map(e=>e.service).sort(),dayFixture.visits.map(v=>v.service).sort());
         assert.ok(composition.events.every(e=>e.staff&&e.interval&&e.price&&e.status==="Подтверждена"&&
-          e.fits&&e.action?.enabled&&e.action.tabIndex===0&&e.action.name&&e.action.bounds.height>=44&&
+          e.fits&&e.action?.enabled&&e.action.tabIndex===0&&e.action.name&&e.action.wholeRecord&&
+          e.action.bounds.height>=44&&e.action.bounds.width>=44&&
           e.bounds.left>=-1&&e.bounds.right<=top.dayGeometry.usableWidth+1),
           "B-04 compact events must retain fields and reachable detail actions: "+JSON.stringify(composition));
         console.log("B04_COMPOSITION "+JSON.stringify({width,composition}));
@@ -832,12 +835,15 @@ async function captureB04DayFixture(cdp,pool,owner){
       const id=path.startsWith(prefix)?path.slice(prefix.length):"";
       if(detailGets.has(id))detailGets.set(id,detailGets.get(id)+1);
     });
-    for(const [index,mode,width,height] of [[0,"Enter",1366,900],[1,"pointer",1366,900],[2,"Space",375,812],[0,"pointer",320,568]]){
+    for(const [index,mode,width,height,mainCard=false] of [[0,"Enter",1366,900],[1,"pointer",1366,900],[2,"Space",375,812],[0,"pointer",320,568],
+      [0,"Enter",1366,900,true],[2,"Space",375,812,true],[0,"pointer",320,568,true]]){
       await viewport(cdp,width,height);
       await measureB04Document(cdp,width);
-      const target=".day-visits-list button[data-component=VisitRow]";
+      const target=mainCard?".day-visit-summary .owner-booking-detail > button":".day-visits-list button[data-component=VisitRow]";
       const hit=await evaluate(cdp,`(async()=>{
-        const row=document.querySelectorAll(${JSON.stringify(target)})[${index}];
+        const row=${mainCard}
+          ? document.querySelector('.day-visit-summary .owner-booking-detail[data-booking-id="'+${JSON.stringify(rows[index].bookingId)}+'"] > button')
+          : document.querySelectorAll(${JSON.stringify(target)})[${index}];
         if(!row)return null;
         row.scrollIntoView({block:"center",behavior:"instant"});
         row.focus({preventScroll:true});
@@ -847,7 +853,7 @@ async function captureB04DayFixture(cdp,pool,owner){
       })()`);
       assert.ok(hit?.focused&&hit.hit,"B-04 row action is not reachable");
       const id=rows[index].bookingId,before=detailGets.get(id);
-      console.log("B04_ROW_ACTION start "+mode+" "+rows[index].time+" "+width+"px");
+      console.log("B04_ROW_ACTION start "+mode+" "+rows[index].time+" "+width+"px "+(mainCard?"main-card":"inspector"));
       if(mode==="pointer"){
         await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x:hit.x,y:hit.y});
         await cdp.send("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x:hit.x,y:hit.y});
@@ -860,11 +866,12 @@ async function captureB04DayFixture(cdp,pool,owner){
       await requireDom(cdp,"B-04 "+mode+" opens the corresponding protected visit",
         `document.querySelector("dialog.owner-visit-shell[open] .owner-visit-fields")?.innerText.includes(${JSON.stringify(id)})`);
       assert.equal(detailGets.get(id),before+1,"B-04 "+mode+" must issue exactly one protected detail GET");
-      console.log("B04_ROW_ACTION opened "+mode+" "+rows[index].time+" "+width+"px");
+      console.log("B04_ROW_ACTION opened "+mode+" "+rows[index].time+" "+width+"px "+(mainCard?"main-card":"inspector"));
       await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
       await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
       await requireDom(cdp,"B-04 visit sheet closed","!document.querySelector('dialog[open]')");
       assert.equal(detailGets.get(id),before+1,"Closing B-04 details must not reload them");
+      if(mainCard) await requireDom(cdp,"B-04 main card focus restored",`document.activeElement===document.querySelector('.day-visit-summary .owner-booking-detail[data-booking-id="'+${JSON.stringify(id)}+'"] > button')`);
     }
     console.log("PASS B-04 inspector pointer, Enter and Space open exact persisted visits");
     assert.deepEqual(await storageSnapshot(),{local:{[metricStorageKey]:"shown"},session:beforeStorage.session},
@@ -2852,17 +2859,34 @@ async function main() {
     const moveOwnerRow = '[aria-label="Записи за выбранный период"] .owner-booking-detail[data-booking-id=' + JSON.stringify(realBooking.rows[0].id) + ']';
     const moveOwnerShowsStart = value => `(() => {
       const matches = document.querySelectorAll(${JSON.stringify(moveOwnerRow)});
-      const row = matches[0]?.closest('.schedule-summary');
-      const intervals = [...(row?.querySelectorAll(':scope > div > p') ?? [])]
-        .map(p => p.textContent.trim()).filter(text => text.includes(' — '));
+      const row = matches[0]?.closest('.day-visit-summary');
+      const trigger = matches[0]?.querySelector(':scope > button[aria-expanded]');
+      const intervals = [...(trigger?.querySelectorAll(':scope > .day-visit-content > .day-visit-interval') ?? [])]
+        .filter(node => node.checkVisibility()).map(node => node.textContent.trim());
       const expected = new Intl.DateTimeFormat('ru-RU', {
         timeZone: ${JSON.stringify(BRANCH_ZONE)}, dateStyle: 'short', timeStyle: 'short',
       }).format(new Date(${JSON.stringify(new Date(value).toISOString())}));
-      return matches.length === 1 && row?.querySelector('.status-pill')?.textContent.trim() === 'Подтверждена' &&
-        intervals.length === 1 && intervals[0].split(' — ')[0] === expected;
+      return matches.length === 1 && !!row && trigger?.checkVisibility() && !trigger.disabled &&
+        trigger.querySelector(':scope > .day-visit-content > .status-pill')?.textContent.trim() === 'Подтверждена' &&
+        intervals.length === 1 && intervals[0].split(' — ').length === 2 &&
+        intervals[0].split(' — ')[0] === expected;
     })()`;
-    await requireDom(moveOwnerCdp, "owner sees exact Booking before client move",
-      moveOwnerShowsStart(beforeMove.rows[0].start_at));
+    const moveOwnerCardEvidence = () => evaluate(moveOwnerCdp,`(() => {
+      const matches = document.querySelectorAll(${JSON.stringify(moveOwnerRow)});
+      const row = matches[0]?.closest('.day-visit-summary');
+      const trigger = matches[0]?.querySelector(':scope > button[aria-expanded]');
+      return {count:matches.length,bookingId:matches[0]?.dataset.bookingId,
+        legacyIntervalCount:row?.querySelectorAll(':scope > div > p').length,
+        intervals:[...(trigger?.querySelectorAll(':scope > .day-visit-content > .day-visit-interval')??[])].map(node=>node.textContent.trim()),
+        status:trigger?.querySelector(':scope > .day-visit-content > .status-pill')?.textContent.trim(),
+        visible:trigger?.checkVisibility(),enabled:trigger?!trigger.disabled:false};
+    })()`);
+    try {
+      await requireDom(moveOwnerCdp, "owner sees exact Booking before client move",
+        moveOwnerShowsStart(beforeMove.rows[0].start_at));
+    } finally {
+      console.log("B04_EXACT_BOOKING_BEFORE_MOVE "+JSON.stringify(await moveOwnerCardEvidence()));
+    }
     await cdp.send("Page.bringToFront");
 
     await requireDom(cdp,"customer visit starts collapsed","document.querySelector('.customer-history button[aria-expanded=false]') && ![...document.querySelectorAll('.customer-history button')].some(b=>b.textContent.trim()==='Перенести запись')");
@@ -2995,9 +3019,13 @@ async function main() {
     await poll("fresh owner calendar HTTP 200 after customer move", () =>
       moveOwnerResponses.slice(moveOwnerRefreshStart).some(r => r.status === 200 &&
         r.path === "/v1/organizations/" + owner.tenantId + "/owner-calendar"));
-    await requireDom(moveOwnerCdp, "same Confirmed Booking shows moved branch-local start",
-      moveOwnerShowsStart(afterMove.rows[0].start_at));
-    assert.equal(await evaluate(moveOwnerCdp, moveOwnerShowsStart(beforeMove.rows[0].start_at)), false);
+    try {
+      await requireDom(moveOwnerCdp, "same Confirmed Booking shows moved branch-local start",
+        moveOwnerShowsStart(afterMove.rows[0].start_at));
+      assert.equal(await evaluate(moveOwnerCdp, moveOwnerShowsStart(beforeMove.rows[0].start_at)), false);
+    } finally {
+      console.log("B04_EXACT_BOOKING_AFTER_MOVE "+JSON.stringify(await moveOwnerCardEvidence()));
+    }
     // Reuse the ordinary customer search in the isolated context, after the
     // confirmed move and owner calendar refresh, but before any cancellation.
     const readMovedAvailabilityBooking = () => pool.query(
