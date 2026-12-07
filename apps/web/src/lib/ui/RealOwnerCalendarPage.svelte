@@ -299,7 +299,20 @@
   {/snippet}
 </PageHeader>
 
-<section bind:this={calendarRoot} tabindex="-1" class="card owner-calendar" class:owner-calendar-is-day={!monthMode && days === 1} class:owner-calendar-is-week={!monthMode && days === 7} aria-label="Календарь записей владельца">
+{#snippet calendarInspector(data: OwnerCalendar)}
+  <div class="calendar-inspector">
+    <OwnerCalendarDayVisits {data} locationId={branchId} localDate={stripDate} onOpen={openTimelineBooking} />
+    {#if data.locationId === branchId && data.localDate === date}
+      <OwnerCalendarFreeWindows {data} {session} {reads} locations={branches}
+        open={showAvailability} disabled={expired || !!lockedBookingId}
+        onToggle={() => { if (!lockedBookingId) showAvailability = !showAvailability; }} />
+    {/if}
+  </div>
+{/snippet}
+
+<section bind:this={calendarRoot} tabindex="-1" class="owner-calendar" class:card={monthMode || days !== 1} class:owner-calendar-is-day={!monthMode && days === 1} class:owner-calendar-is-week={!monthMode && days === 7} aria-label="Календарь записей владельца">
+  <div class="calendar-day-layout" class:day-with-rail={!!data && !error && !!branches.length && !monthData && !monthMode && days === 1 && data.days === days && data.locationId === branchId && data.localDate === date && !loading && !expired}>
+    <div class="calendar-day-card" class:card={!monthMode && days === 1}>
   {#if branches.length}
     <div class="calendar-toolbar">
       <label class="field">Филиал
@@ -357,7 +370,7 @@
       <p class="owner-form-note">Только подтверждённые записи за выбранный период; длительность услуг в его границах, без буфера. Мастера с записями — не все доступные мастера.</p>
     {/if}
     <p>Часовой пояс: {data.timeZone}. Записей: {data.entries.length} (все статусы).</p>
-    <div class="calendar-content-split" class:day-with-rail={data.days === days && !monthMode && data.locationId === branchId && data.localDate === date && !loading && !expired}>
+    <div class="calendar-content-split" class:day-with-rail={days !== 1 && data.days === days && !monthMode && data.locationId === branchId && data.localDate === date && !loading && !expired}>
       <div class="calendar-content-main">
       {#if data.days === 1 && data.rangeStartAt && data.rangeEndAt && (data.entries.length || publishedShifts.length)}
           <Button type="button" variant="outline" class="owner-timeline-toggle" aria-expanded={showTimeline} onclick={() => { showTimeline = !showTimeline; }}>
@@ -440,32 +453,42 @@
         {/if}
       {/if}
       </div>
-      {#if data.days === days && !monthMode && !loading && !expired}
-        <div class="calendar-inspector">
-          <OwnerCalendarDayVisits {data} locationId={branchId} localDate={stripDate} onOpen={openTimelineBooking} />
-          {#if data.locationId === branchId && data.localDate === date}
-            <OwnerCalendarFreeWindows {data} {session} {reads} locations={branches}
-              open={showAvailability} disabled={expired || !!lockedBookingId}
-              onToggle={() => { if (!lockedBookingId) showAvailability = !showAvailability; }} />
-          {/if}
-        </div>
+      {#if days !== 1 && data.days === days && !monthMode && !loading && !expired}
+        {@render calendarInspector(data)}
       {/if}
     </div>
     <p class="owner-form-note">Стоимость сохранена при бронировании. Названия услуг и мастеров — из текущего справочника.</p>
   {/if}
+    </div>
+    {#if data && !error && branches.length && !monthData && !monthMode && days === 1 && data.days === days && !loading && !expired}
+      {@render calendarInspector(data)}
+    {/if}
+  </div>
 </section>
 
 <style>
-  .calendar-content-split, .calendar-content-main { display: contents; }
+  .calendar-content-split, .calendar-content-main,
+  .calendar-day-layout, .calendar-day-card { display: contents; }
+  /* Day only: the calendar card and inspector are siblings, as in RC9.4.
+     Week/month keep their existing card and layout. */
+  .owner-calendar-is-day .calendar-day-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 16px;
+  }
+  .owner-calendar-is-day .calendar-day-card { display: block; min-width: 0; }
   .calendar-inspector { display: grid; min-width: 0; gap: 16px; }
   @media (min-width: 1100px) {
-    .calendar-content-split.day-with-rail {
+    .calendar-content-split.day-with-rail,
+    .calendar-day-layout.day-with-rail {
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(235px, 280px);
       gap: 18px;
       align-items: start;
     }
-    .day-with-rail > .calendar-content-main { display: grid; min-width: 0; gap: 12px; }
+    .day-with-rail > .calendar-content-main,
+    .calendar-day-layout.day-with-rail .calendar-content-main { display: grid; min-width: 0; gap: 12px; }
   }
 
   .owner-calendar {

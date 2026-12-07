@@ -29,7 +29,7 @@
       <ScrollArea label="Список визитов дня" className="day-visits-scroll">
         <ul class="day-visits-list">
           {#each visits as visit (visit.id)}
-            <li><VisitRow {visit} onOpen={() => onOpen(visit.id)} /></li>
+            <li><VisitRow {visit} wholeRowAction onOpen={() => onOpen(visit.id)} /></li>
           {/each}
         </ul>
       </ScrollArea>
@@ -68,7 +68,7 @@
   }
   .day-visits-list {
     display: grid;
-    gap: 8px;
+    gap: 12px;
     list-style: none;
     margin: 0;
     padding: 0;
@@ -76,17 +76,63 @@
   }
   .day-visits-list li {
     min-width: 0;
-    padding-bottom: 8px;
-    border-bottom: 1px solid var(--border);
   }
-  .day-visits-list li :global(.rhythm-record) {
+  /* RC9.4 inspector-row: one native row action, compact columns and
+     one separator. Retain the authorized time (including offset), service,
+     staff and status; the time column is wider than the prototype's 46px.
+     Scoped here so Overview and other VisitRow consumers stay unchanged. */
+  .day-visits-list li :global(button.rhythm-record.overview-visit-action) {
+    display: grid;
+    grid-template-columns: minmax(64px, 80px) minmax(0, 1fr) 10px;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
     min-width: 0;
     max-width: 100%;
-    flex-wrap: wrap;
+    min-height: 46px;
+    padding: 10px 0;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    text-align: start;
+    white-space: normal;
+    word-break: normal;
+    overflow-wrap: break-word;
+  }
+  .day-visits-list li :global(button.rhythm-record.overview-visit-action:focus-visible) {
+    outline: 2px solid var(--rhythm-focus);
+    outline-offset: -2px;
+  }
+  .day-visits-list li :global(button.rhythm-record.overview-visit-action::after) {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-block-start: 1px solid currentColor;
+    border-inline-end: 1px solid currentColor;
+    transform: rotate(45deg);
+    justify-self: center;
+  }
+  .day-visits-list li :global(.rhythm-trailing) {
+    max-width: 100%;
+    text-align: start;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.35;
+    word-break: normal;
+    overflow-wrap: break-word;
   }
   .day-visits-list li :global(.rhythm-copy) {
     min-width: 0;
-    overflow-wrap: anywhere;
+    gap: 2px;
+    word-break: normal;
+    overflow-wrap: break-word;
+  }
+  .day-visits-list li :global(.rhythm-copy strong) {
+    font-size: 13px;
+    line-height: 1.35;
+  }
+  .day-visits-list li :global(.rhythm-copy small) {
+    font-size: 12px;
+    line-height: 1.35;
   }
   @media (min-width: 1100px) {
     .day-visits :global(.day-visits-scroll) {
