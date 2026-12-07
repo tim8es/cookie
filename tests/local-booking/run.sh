@@ -19,7 +19,7 @@ trap '"$bin/pg_ctl" -D "$work/data" -m fast -w stop' EXIT
 node --input-type=module -e 'import pg from "pg";const c=new pg.Client({connectionString:process.env.TEST_DATABASE_URL.replace(/cookie_ci$/,"postgres")});await c.connect();await c.query("CREATE DATABASE cookie_ci");await c.end()'
 node --input-type=module -e 'import pg from "pg";import {runMigrations} from "./dist/packages/platform-db/src/migrations.js";const p=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});await runMigrations(p,"db/migrations");await p.end()'
 export BOOKING_RESULT="$work/booking-id"
-if [[ "${KUKI_PUBLIC_NAVIGATION_ONLY:-0}" == 1 && "${KUKI_PUBLIC_SLOT_CONFLICT_ONLY:-0}" == 1 ]]; then
+if (( ${KUKI_PUBLIC_NAVIGATION_ONLY:-0} + ${KUKI_PUBLIC_SLOT_CONFLICT_ONLY:-0} + ${KUKI_PUBLIC_LIFECYCLE_ONLY:-0} > 1 )); then
   echo "Choose exactly one focused public booking test mode." >&2
   exit 2
 fi
@@ -58,6 +58,10 @@ try {
   await pool.end();
 }
 JS
+  exit 0
+fi
+if [[ "${KUKI_PUBLIC_LIFECYCLE_ONLY:-0}" == 1 ]]; then
+  python tests/local-booking/journey.py
   exit 0
 fi
 node --import tsx --test --test-concurrency=1 apps/api/test/published-booking-scope.integration.test.ts
