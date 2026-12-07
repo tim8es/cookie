@@ -2837,6 +2837,48 @@ async function main() {
           populated:populated.map(d=>({date:d.dataset.day,count:d.querySelector('span').textContent.trim()})),
           emptyLabels:days.filter(d=>!d.querySelector('span')).every(d=>d.getAttribute('aria-label').endsWith('записей: 0'))};
       })()`);
+      const toolbar=await evaluate(cdp,`(()=>{
+        const root=document.querySelector(".owner-calendar-is-month"),bar=root.querySelector(".calendar-toolbar");
+        const rect=n=>{const {left,top,right,bottom,width,height}=n.getBoundingClientRect();return {left,top,right,bottom,width,height};};
+        const nodes=[bar.querySelector("select"),bar.querySelector(".day-branch-tools button"),bar.querySelector(".day-date-controls button:first-child"),
+          bar.querySelector('input[type="month"]'),bar.querySelector(".day-date-controls button:last-child"),...bar.querySelectorAll('[data-component="Segment"] button')];
+        return {bar:rect(bar),grid:rect(root.querySelector(".owner-month-grid")),usable:document.documentElement.clientWidth,
+          month:nodes[3].value,monthLabel:nodes[3].labels?.[0]?.textContent.trim(),selected:nodes[7].getAttribute("aria-pressed"),
+          controls:nodes.map(n=>({bounds:rect(n),enabled:!n.disabled,tabIndex:n.tabIndex,visible:n.checkVisibility(),fits:n.scrollWidth<=n.clientWidth+1})),
+          scrollWidth:document.documentElement.scrollWidth};
+      })()`);
+      assert.equal(toolbar.month,date.slice(0,7),"Month picker preserves server-selected month");
+      assert.equal(toolbar.monthLabel,"Месяц");
+      assert.equal(toolbar.selected,"true");
+      assert.ok(toolbar.controls.every(c=>c.enabled&&c.tabIndex===0&&c.visible&&c.fits&&c.bounds.height>=44&&c.bounds.width>=44&&
+        c.bounds.left>=-1&&c.bounds.right<=toolbar.usable+1),"Month toolbar retains eight reachable 44px controls: "+JSON.stringify(toolbar));
+      if(width<=600){
+        const [branch,today,prev,month,next,day,week,segmentMonth]=toolbar.controls.map(c=>c.bounds);
+        assert.ok(Math.abs(branch.top-today.top)<=1&&Math.abs(prev.top-month.top)<=1&&Math.abs(next.top-month.top)<=1&&
+          Math.abs(day.top-week.top)<=1&&Math.abs(day.top-segmentMonth.top)<=1&&branch.bottom<=prev.top&&prev.bottom<=day.top,
+          "Month controls share the three compact rows of the RC9.4-derived Day layout: "+JSON.stringify(toolbar));
+        assert.ok(toolbar.bar.height<=200&&toolbar.scrollWidth<=toolbar.usable+1,
+          "Month toolbar must no longer occupy most of the mobile viewport or overflow: "+JSON.stringify(toolbar));
+      }
+      console.log("B04_MONTH_TOOLBAR "+JSON.stringify({width,toolbar}));
+      if([320,375,1366].includes(width)){
+        const bar=".owner-calendar-is-month .calendar-toolbar";
+        const selectors=[bar+" select",bar+" .day-branch-tools button",bar+" .day-date-controls button:first-child",
+          bar+' input[type="month"]',bar+" .day-date-controls button:last-child",...Array.from({length:3},(_,i)=>bar+' [data-component="Segment"] button:nth-child('+(i+1)+')')];
+        const active=()=>evaluate(cdp,`(${JSON.stringify(selectors)}).findIndex(s=>document.activeElement===document.querySelector(s))`);
+        await evaluate(cdp,`document.querySelector(${JSON.stringify(selectors[0])}).focus()`);
+        assert.equal(await active(),0);
+        const order=[0];
+        for(let i=0;i<20&&order.at(-1)!==7;i++){
+          await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
+          await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
+          const index=await active();
+          if(index!==order.at(-1))order.push(index);
+        }
+        assert.deepEqual(order,[0,1,2,3,4,5,6,7],"Month native Tab order follows the actual toolbar");
+        await evaluate(cdp,"document.activeElement.blur();window.scrollTo(0,0)");
+        console.log("B04_MONTH_KEYBOARD "+JSON.stringify({width,order}));
+      }
       assert.equal(geometry.columns,7,"Month grid has seven columns");
       assert.equal(geometry.gap,"0px","Month grid is continuous");
       assert.ok(geometry.minimumHeight>=44,"Month day targets remain at least 44px tall");
@@ -2845,10 +2887,25 @@ async function main() {
       assert.ok(geometry.emptyLabels,"Zero counts omitted visually but retained in accessible labels");
     }
     await captureRealVisual(cdp,"B-04-month");
-    await evaluate(cdp,"document.querySelector("+JSON.stringify(monthCell)+").click()");
+    // Use a native keyboard activation, then separately prove ordinary pointer drilldown.
+    await evaluate(cdp,`document.querySelector(${JSON.stringify(monthCell)}).focus()`);
+    await requireDom(cdp,"month selected day is keyboard focusable",`document.activeElement===document.querySelector(${JSON.stringify(monthCell)})`);
+    await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13,text:"\r",unmodifiedText:"\r"});
+    await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
     await requireDom(cdp,"month drilldown loads authorized day",
       "document.querySelector('.owner-calendar input[type=date]')?.value==="+JSON.stringify(date)+" && !!document.querySelector('[data-booking-id="+JSON.stringify(bookingId)+"]') && !document.querySelector('.owner-month-calendar')");
     assert.equal(responses.filter(r=>r.path.endsWith("/owner-calendar")).length,dayReadsBefore+1);
+    console.log("B04_MONTH_DRILLDOWN "+JSON.stringify({mode:"Enter",date,bookingId}));
+    await button(cdp,"Месяц");
+    await requireDom(cdp,"month summary restored before pointer drilldown",`document.querySelector(${JSON.stringify(monthCell)})?.getAttribute("aria-label")?.endsWith("записей: 1")&&!document.querySelector(".owner-booking-detail")`);
+    const point=await evaluate(cdp,`(()=>{const b=document.querySelector(${JSON.stringify(monthCell)});b.scrollIntoView({block:"center",behavior:"instant"});const r=b.getBoundingClientRect(),x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;return {x,y,hit:b.contains(document.elementFromPoint(x,y))};})()`);
+    assert.ok(point.hit,"Month selected day is reachable by pointer");
+    await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x:point.x,y:point.y});
+    await cdp.send("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x:point.x,y:point.y});
+    await requireDom(cdp,"month pointer drilldown loads the same authorized day",`document.querySelector('.owner-calendar input[type=date]')?.value===${JSON.stringify(date)}&&!!document.querySelector('[data-booking-id="'+${JSON.stringify(bookingId)}+'"]')&&!document.querySelector('.owner-month-calendar')`);
+    assert.equal(responses.filter(r=>r.path.endsWith("/owner-calendar")).length,dayReadsBefore+2);
+    assert.equal(responses.filter(r=>r.path.endsWith("/owner-calendar-month")).length,monthReadsBefore+2);
+    console.log("B04_MONTH_DRILLDOWN "+JSON.stringify({mode:"pointer",date,bookingId}));
     await verifyOwnerBookingDetail(cdp, responses, {
       bookingId, duration: 50, buffer: 0, priceKopecks: "125050",
       status: "Подтверждена", tenantId: owner.tenantId, viewport, testLatePeriod: true,
