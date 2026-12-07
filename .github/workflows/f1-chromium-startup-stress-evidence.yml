@@ -30,13 +30,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD~2)" = 1e87e846d4c73f58bde6bbfe3fc2ff893676569c
+          test "$(git rev-parse HEAD~3)" = 1e87e846d4c73f58bde6bbfe3fc2ff893676569c
           test -z "$(git status --porcelain)"
-          git diff --exit-code 1e87e846d4c73f58bde6bbfe3fc2ff893676569c HEAD -- . ':!.github/workflows/f1-chromium-startup-stress-evidence.yml'
+          git diff --exit-code 1e87e846d4c73f58bde6bbfe3fc2ff893676569c HEAD -- . ':!.github/workflows/f1-chromium-startup-stress-evidence.yml' ':!scripts/ci-chromium-cold-start-stages.mjs'
           test "$(git hash-object scripts/f1-chromium-stress.mjs)" = 74edc48aa0117b58ece3b7b02bcda893434543f4
           test "$(git hash-object scripts/f1-chromium-startup.mjs)" = d0bffc9f184a493a44e4142eca7be21b7f691e27
           git rev-parse HEAD
-      - name: Existing Chromium startup harness - 20 serial samples
+      - name: Existing startup semantics - 20 stage-observed samples in loopback-only namespace
         shell: bash
         run: |
           set -euo pipefail
@@ -51,7 +51,22 @@ jobs:
           # Use only the existing bounded diagnostic: about:blank and loopback CDP.
           # No application, database, packages, external provider or credentials.
           status=0
-          node scripts/f1-chromium-stress.mjs --samples=20 || status=$?
+          node --check scripts/ci-chromium-cold-start-stages.mjs
+          # Separate network namespace guarantees no non-loopback IP traffic.
+          # Chromium remains unprivileged; only namespace setup uses sudo.
+          args=("HOME=$HOME" "PATH=$PATH" "TMPDIR=$TMPDIR" "COOKIE_BROWSER_BINARY=$chrome" "USER=$(id -un)" "LOGNAME=$(id -un)")
+          for name in DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR DISPLAY; do
+            if [[ -v $name ]]; then args+=("$name=${!name}"); fi
+          done
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" = 1
+            test -z "$(ip route show default)"
+            echo "CHECK #164 isolated network: loopback only"
+            uid=$1; gid=$2; shift 2
+            exec setpriv --reuid "$uid" --regid "$gid" --init-groups -- env "$@"
+          ' _ "$(id -u)" "$(id -g)" "${args[@]}" "$(command -v node)" "$PWD/scripts/ci-chromium-cold-start-stages.mjs" --samples=20 || status=$?
           # The harness itself must reap its child and remove each owned profile.
           # Independently observe residual profiles and any processes still
           # referencing this private user-data directory; do not kill other jobs.
