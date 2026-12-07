@@ -166,7 +166,10 @@ async function main() {
               const grid=metrics?.querySelector(".metrics-grid");
               const eventList=document.querySelector(".day-split .mobile-list");
               const visible=node=>node?.getClientRects().length>0;
+              const toggle=header?.querySelector(".rc9-metrics-action");
               return {metrics:metrics?box(metrics):null,metricGrid:grid?box(grid):null,
+                metricToggle:toggle?{bounds:box(toggle),expanded:toggle.getAttribute("aria-expanded"),name:toggle.getAttribute("aria-label")}:null,
+                calendarCard:document.querySelector(".day-split > .panel")?box(document.querySelector(".day-split > .panel")):null,
                 eventList:visible(eventList)?box(eventList):null,
                 events:[...eventList?.querySelectorAll(".ui-visit-compact")??[]].filter(visible).map(node=>({bounds:box(node)}))};
             })(),

@@ -336,7 +336,7 @@ async function inspectB04SegmentCascade(cdp, width) {
   return {computed:values,rules};
 }
 
-async function captureRealVisual(cdp, key) {
+async function captureRealVisual(cdp, key, metricStorageKey) {
   assert.ok(Object.hasOwn(visualStates,key),"Unknown visual evidence state");
   const previous = await evaluate(cdp,"({width:innerWidth,height:innerHeight,x:scrollX,y:scrollY})");
   const priorPanelScroll = await evaluate(cdp,"document.querySelector('dialog[open]')?.scrollTop ?? 0");
@@ -372,6 +372,44 @@ async function captureRealVisual(cdp, key) {
           document.querySelector(".owner-calendar input[type=date]")?.value===${JSON.stringify(dayFixture.date)} &&
           document.querySelectorAll(".day-visits-list [data-component=VisitRow]").length===3 &&
           !document.querySelector("dialog[open]")`);
+      }
+      if(key==="B-04-day-visits"){
+        // Activate the actual header control via native keyboard events at every viewport.
+        const selector='[data-component="PageHeader"] .rhythm-metrics-toggle';
+        await requireDom(cdp,"B-04 header metric toggle ready",`document.querySelector(${JSON.stringify(selector)})?.disabled===false`);
+        const snapshot=()=>evaluate(cdp,`(()=>{
+          const b=document.querySelector(${JSON.stringify(selector)}),g=document.getElementById(b.getAttribute("aria-controls"));
+          const r=b.getBoundingClientRect();
+          return {expanded:b.getAttribute("aria-expanded"),hidden:g.hidden,display:getComputedStyle(g).display,
+            name:b.getAttribute("aria-label"),focus:document.activeElement===b,hit:b.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)),
+            width:r.width,height:r.height,tabIndex:b.tabIndex,unique:document.querySelectorAll(".rhythm-metrics-toggle").length,
+            targetMatches:g===document.querySelector(".calendar-day-metrics .rhythm-metrics-grid"),
+            noteVisible:document.querySelector(".calendar-day-metric-note").checkVisibility(),
+            preference:localStorage.getItem(${JSON.stringify(metricStorageKey)})};
+        })()`);
+        await evaluate(cdp,`(async()=>{window.scrollTo(0,0);document.querySelector(${JSON.stringify(selector)}).focus({preventScroll:true});
+          await new Promise(r=>requestAnimationFrame(r));})()`);
+        const before=await snapshot();
+        assert.ok(before.focus&&before.hit&&before.width>=44&&before.height>=44&&before.tabIndex===0&&before.unique===1&&before.targetMatches&&before.noteVisible);
+        assert.equal(before.expanded,"true");
+        const activate=async(mode,expanded)=>{
+          const enter=mode==="Enter",key=enter?"Enter":" ",code=mode,windowsVirtualKeyCode=enter?13:32,text=enter?"\r":" ";
+          await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key,code,windowsVirtualKeyCode,text,unmodifiedText:text});
+          await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key,code,windowsVirtualKeyCode});
+          await requireDom(cdp,"B-04 metric "+mode+" state",`document.querySelector(${JSON.stringify(selector)})?.getAttribute("aria-expanded")==="${expanded}" &&
+            document.querySelector(".calendar-day-metrics .rhythm-metrics-grid").hidden===${!expanded}`);
+          const state=await snapshot();
+          assert.ok(state.focus&&state.hit&&state.width>=44&&state.height>=44&&state.noteVisible&&state.targetMatches&&state.unique===1);
+          assert.equal(state.name,expanded?"Скрыть показатели":"Показать показатели");
+          assert.equal(state.display==="none",!expanded);
+          assert.equal(state.preference,expanded?"shown":"hidden","B-04 preference must persist the actual keyboard action");
+          await measureB04Document(cdp,width);
+          return state;
+        };
+        const collapsed=await activate("Enter",false);
+        const restored=await activate("Space",true);
+        console.log("B04_HEADER_METRIC_TOGGLE "+JSON.stringify({width,before,collapsed,restored}));
+        await evaluate(cdp,`document.querySelector(${JSON.stringify(selector)}).blur()`);
       }
       const documentGeometry=key==="B-04-day-visits" ? await measureB04Document(cdp,width,width===320) : undefined;
       const measure = anchor => evaluate(cdp,`(async()=>{
@@ -430,13 +468,18 @@ async function captureRealVisual(cdp, key) {
           animations:node.getAnimations().map(a=>({property:a.transitionProperty??null,playState:a.playState}))});
         const metric=dayLayout?.parentElement?.querySelector(":scope > .calendar-day-metrics");
         const metricStrip=metric?.querySelector('[data-component="MetricStrip"]');
-        const metricToggle=metricStrip?.querySelector("button");
+        const metricToggle=document.querySelector('[data-component="PageHeader"] .rhythm-metrics-toggle');
+        const metricNote=metric?.querySelector(".calendar-day-metric-note");
         const eventList=calendarCard?.querySelector(".owner-calendar-groups");
         const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),navTop,
           composition:{
             metrics:metric?box(metric):null,metricStrip:metricStrip?box(metricStrip):null,
             metricGrid:metricStrip?box(metricStrip.querySelector(".rhythm-metrics-grid")):null,
-            metricToggle:metricToggle?control(metricToggle):null,
+            metricToggle:metricToggle?{...control(metricToggle),expanded:metricToggle.getAttribute("aria-expanded"),
+              controls:metricToggle.getAttribute("aria-controls"),inHeader:!!metricToggle.closest('[data-component="PageHeader"]'),
+              targetMatches:document.getElementById(metricToggle.getAttribute("aria-controls"))===metricStrip?.querySelector(".rhythm-metrics-grid"),
+              duplicateCount:document.querySelectorAll(".rhythm-metrics-toggle").length}:null,
+            metricNote:metricNote?{bounds:box(metricNote),text:metricNote.textContent.trim()}:null,
             metricValues:[...metricStrip?.querySelectorAll(".rhythm-metric")??[]].map(n=>({value:n.querySelector("strong")?.textContent.trim(),label:n.querySelector("span")?.textContent.trim()})),
             eventList:eventList?box(eventList):null,
             events:[...eventList?.querySelectorAll(".day-visit-summary")??[]].map(row=>{
@@ -507,8 +550,14 @@ async function captureRealVisual(cdp, key) {
           Math.abs(composition.metrics.width-top.dayGeometry.layout.width)<=1,
           "B-04 metrics must precede and span the calendar split: "+JSON.stringify(composition));
         assert.ok(composition.metricToggle.enabled&&composition.metricToggle.tabIndex===0&&
-          composition.metricToggle.bounds.height>=44&&composition.metricToggle.name,
-          "B-04 metric disclosure must remain accessible");
+          composition.metricToggle.bounds.height>=44&&composition.metricToggle.bounds.width>=44&&
+          composition.metricToggle.bounds.left>=-1&&composition.metricToggle.bounds.right<=top.dayGeometry.usableWidth+1&&
+          composition.metricToggle.name==="Скрыть показатели"&&composition.metricToggle.expanded==="true"&&
+          composition.metricToggle.inHeader&&composition.metricToggle.targetMatches&&composition.metricToggle.duplicateCount===1,
+          "B-04 metric disclosure must remain accessible in PageHeader: "+JSON.stringify(composition.metricToggle));
+        assert.equal(composition.metricNote?.text,
+          "Только подтверждённые записи за период. Время услуг — в границах периода, без буфера. Мастера — только с записями, не все доступные.");
+        assert.ok(composition.metricNote.bounds.height>0&&composition.metricNote.bounds.right<=top.dayGeometry.usableWidth+1);
         assert.deepEqual(composition.metricValues.map(m=>m.label),["Подтверждённые записи","Забронировано","Мастера с записями"]);
         assert.equal(composition.metricValues[0].value,String(dayFixture.visits.length));
         assert.equal(composition.events.length,dayFixture.visits.length);
@@ -729,6 +778,13 @@ async function captureRealVisual(cdp, key) {
 // enable booking writes or call a mock API; only the guarded loopback test DB.
 async function captureB04DayFixture(cdp,pool,owner){
   const tenant=owner.tenantId,location=owner.locationId;
+  const metricStorageKey="kuki:owner:calendar:metrics:"+tenant;
+  const storageSnapshot=()=>evaluate(cdp,`(()=>{
+    const read=s=>Object.fromEntries(Array.from({length:s.length},(_,i)=>s.key(i)).sort().map(k=>[k,s.getItem(k)]));
+    return {local:read(localStorage),session:read(sessionStorage)};
+  })()`);
+  const beforeStorage=await storageSnapshot();
+  assert.deepEqual(beforeStorage,{local:{},session:{}},"B-04 synthetic fixture starts without browser storage");
   const staff=new Map(["Анна К.","Мария В."].map(name=>[name,randomUUID()]));
   const rows=dayFixture.visits.map(v=>({...v,serviceId:randomUUID(),customerId:randomUUID(),bookingId:randomUUID()}));
   const previous=await evaluate(cdp,"({width:innerWidth,height:innerHeight})");
@@ -763,7 +819,9 @@ async function captureB04DayFixture(cdp,pool,owner){
     await requireDom(cdp,"B-04 exact persisted fixture read",`document.querySelector(".calendar-toolbar input[type=date]")?.value===${JSON.stringify(dayFixture.date)} &&
       document.querySelector(".day-visits-head span")?.textContent.trim()==="3" &&
       ${JSON.stringify(rows.map(row=>row.bookingId))}.every(id=>!!document.querySelector('.owner-calendar-group [data-booking-id="'+id+'"]'))`);
-    await captureRealVisual(cdp,"B-04-day-visits");
+    await captureRealVisual(cdp,"B-04-day-visits",metricStorageKey);
+    assert.deepEqual(await storageSnapshot(),{local:{[metricStorageKey]:"shown"},session:beforeStorage.session},
+      "B-04 keyboard actions may persist only their exact display preference");
     // Use the existing authorized detail route; exercise pointer, Enter and
     // Space on different persisted rows. No synthetic click handler or mutation.
     const detailGets=new Map(rows.map(row=>[row.bookingId,0]));
@@ -809,7 +867,16 @@ async function captureB04DayFixture(cdp,pool,owner){
       assert.equal(detailGets.get(id),before+1,"Closing B-04 details must not reload them");
     }
     console.log("PASS B-04 inspector pointer, Enter and Space open exact persisted visits");
+    assert.deepEqual(await storageSnapshot(),{local:{[metricStorageKey]:"shown"},session:beforeStorage.session},
+      "B-04 inspector actions must not add other browser storage");
   } finally {
+    // Restore only the preference written by this synthetic UI exercise.
+    // Never clear storage wholesale or exempt unrelated keys from auth checks.
+    await evaluate(cdp,`localStorage.removeItem(${JSON.stringify(metricStorageKey)})`);
+    const restoredStorage=await storageSnapshot();
+    assert.deepEqual(restoredStorage,beforeStorage,"B-04 must leave browser storage exactly as it found it");
+    console.log("B04_FIXTURE_STORAGE_RESTORED "+JSON.stringify({localCount:Object.keys(restoredStorage.local).length,
+      sessionCount:Object.keys(restoredStorage.session).length}));
     await runSqlTransaction(pool,async client=>{
       for(const row of rows){
         await client.query("DELETE FROM cookie_booking.bookings WHERE tenant_id=$1 AND id=$2",[tenant,row.bookingId]);
@@ -3799,6 +3866,6 @@ async function main() {
 
 // Avoid printing network bodies, env, tokens or browser DOM after failures.
 main().catch((error) => {
-  console.error("Real owner browser smoke failed: " + error.message);
+  console.error("Real owner browser smoke failed: " + (error.stack ?? error.message));
   process.exitCode = 1;
 });
