@@ -312,6 +312,22 @@
   {/snippet}
 </PageHeader>
 
+{#snippet calendarBranchField()}
+      <label class="field">Филиал
+        <select value={branchId} onchange={(event) => changeBranch(event.currentTarget.value)} disabled={expired || !!lockedBookingId}>
+          {#each branches as branch (branch.id)}<option value={branch.id}>{branch.displayName}</option>{/each}
+        </select>
+      </label>
+{/snippet}
+
+{#snippet calendarDateInput()}
+  <Input type="date" value={date} min="2000-01-01" max="2099-12-24" onchange={(event) => { if (!lockedBookingId) { date = event.currentTarget.value; void load(true); } }} disabled={expired || !!lockedBookingId} required />
+{/snippet}
+
+{#snippet calendarTodayButton()}
+  <Button type="button" variant="outline" onclick={today} disabled={expired || !!lockedBookingId}>Сегодня</Button>
+{/snippet}
+
 {#snippet calendarMetrics(data: OwnerCalendar)}
       <MetricStrip label={days === 7 ? "Показатели недели филиала" : "Показатели дня филиала"}
         storageKey={"kuki:owner:calendar:metrics:" + session.tenantId}
@@ -344,14 +360,26 @@
     <div class="calendar-day-card" class:card={!monthMode && days === 1}>
   {#if branches.length}
     <div class="calendar-toolbar">
-      <label class="field">Филиал
-        <select value={branchId} onchange={(event) => changeBranch(event.currentTarget.value)} disabled={expired || !!lockedBookingId}>
-          {#each branches as branch (branch.id)}<option value={branch.id}>{branch.displayName}</option>{/each}
-        </select>
-      </label>
+      {#if !monthMode && days === 1}
+        <div class="calendar-move day-date-navigation" role="group" aria-label="Навигация по датам">
+          <div class="day-branch-tools">
+            {@render calendarBranchField()}
+            {@render calendarTodayButton()}
+          </div>
+          <div class="day-date-controls">
+            <Button type="button" variant="outline" aria-label="Предыдущий период" onclick={() => move(-1)} disabled={expired || !!lockedBookingId}>‹</Button>
+            <label class="field day-date-field">
+              <span class="sr-only">Начало периода</span>
+              {@render calendarDateInput()}
+            </label>
+            <Button type="button" variant="outline" aria-label="Следующий период" onclick={() => move(1)} disabled={expired || !!lockedBookingId}>›</Button>
+          </div>
+        </div>
+      {:else}
+      {@render calendarBranchField()}
       <div class="calendar-move" role="group" aria-label="Навигация по датам">
         <Button type="button" variant="outline" aria-label="Предыдущий период" onclick={() => move(-1)} disabled={expired || !!lockedBookingId}>Назад</Button>
-        <Button type="button" variant="outline" onclick={today} disabled={expired || !!lockedBookingId}>Сегодня</Button>
+        {@render calendarTodayButton()}
         <Button type="button" variant="outline" aria-label="Следующий период" onclick={() => move(1)} disabled={expired || !!lockedBookingId}>Вперёд</Button>
       </div>
       {#if monthMode}
@@ -360,8 +388,9 @@
         </label>
       {:else}
       <label class="field">Начало периода
-        <Input type="date" value={date} min="2000-01-01" max="2099-12-24" onchange={(event) => { if (!lockedBookingId) { date = event.currentTarget.value; void load(true); } }} disabled={expired || !!lockedBookingId} required />
+        {@render calendarDateInput()}
       </label>
+      {/if}
       {/if}
       <Segment label="Период календаря"
         options={[
@@ -721,6 +750,54 @@
     padding-inline: 8px;
     white-space: nowrap;
   }
+  /* RC9.4 calendar() (line 1190): previous / current date / next share
+     one row. Preserve the native date picker and Today's real action;
+     put Today beside the existing branch field instead of adding a row. */
+  .owner-calendar-is-day .day-date-navigation {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(228px, 1.3fr);
+    align-items: end;
+    gap: 8px;
+    flex: 1 1 450px;
+    width: 100%;
+  }
+  .day-branch-tools, .day-date-controls {
+    display: grid;
+    min-width: 0;
+    align-items: end;
+    gap: 4px;
+  }
+  .day-branch-tools { grid-template-columns: minmax(0, 1fr) max-content; }
+  .day-date-controls { grid-template-columns: 44px minmax(0, 1fr) 44px; }
+  .owner-calendar-is-day .day-date-navigation .field { width: 100%; }
+  .owner-calendar-is-day .day-date-navigation .day-date-field { gap: 0; }
+  .owner-calendar-is-day .day-date-navigation :global(button),
+  .owner-calendar-is-day .day-date-navigation :global(input[type="date"]),
+  .owner-calendar-is-day .day-date-navigation select {
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 44px;
+    min-block-size: 44px;
+    height: auto;
+  }
+  .owner-calendar-is-day .day-date-navigation :global(input[type="date"]) {
+    padding: 4px;
+    font-size: 12px;
+  }
+  .owner-calendar-is-day .day-branch-tools select {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+  .owner-calendar-is-day .day-branch-tools :global(button) {
+    min-width: 44px;
+    padding-inline: 6px;
+  }
+  .owner-calendar-is-day .day-date-controls :global(button) {
+    width: 44px;
+    min-width: 44px;
+    padding: 0;
+    font-size: 23px;
+  }
   /* Do not interpolate responsive control geometry (Button uses transition-all).
      Keep color/focus feedback, including while entering or leaving mobile Day. */
   .owner-calendar-is-day .calendar-toolbar :global(button[data-slot="button"]),
@@ -743,13 +820,8 @@
     .owner-calendar-is-day .calendar-toolbar .field {
       width: 100%;
     }
-    .owner-calendar-is-day .calendar-move {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-    .owner-calendar-is-day .calendar-move :global(button) {
-      min-width: 0;
-      padding-inline: 4px;
+    .owner-calendar-is-day .day-date-navigation {
+      grid-template-columns: minmax(0, 1fr);
     }
     .owner-calendar-is-day .calendar-toolbar :global([data-component="Segment"]) {
       display: grid;
