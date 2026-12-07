@@ -3,7 +3,7 @@ name: F1 persistent launcher and physical restore evidence (#311)
 on:
   pull_request:
     branches:
-      - test/f1-public-lifecycle-and-launcher-on-587
+      - integration/f1-worker-inspector-on-589
 
 permissions:
   contents: read
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   persistent-launcher:
-    if: github.head_ref == 'integration/f1-worker-inspector-on-589'
+    if: github.head_ref == 'integration/f1-desktop-toolbar-public-contract-on-592'
     name: Persistent staging:local stop/restart / PostgreSQL state
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -31,19 +31,20 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "26"
-      - name: Guard exact #589 / #590 product tree and clean checkout
+      - name: Guard exact #592 base and #593/#594 source trees
         shell: bash
         run: |
           set -euo pipefail
-          base=5f34614db6b1ee600dc5cb9342898f9c107ebea3
+          base=3dbb12ec8fa5fadf2c99c1b8b5e928daab0437c0
           git cat-file -e "${base}^{commit}"
           test "$(git rev-parse HEAD^)" = "$base"
           test -z "$(git status --porcelain)"
           test ! -e .tmp/manual-staging
           test ! -e dist
           test ! -e apps/web/dist
-          git diff --exit-code 5f34614db6b1ee600dc5cb9342898f9c107ebea3 HEAD -- . ':!.github/workflows/f1-supervised-synthetic-worker-evidence.yml' ':!.github/workflows/f1-311-launcher-restore-evidence.yml' ':!.github/workflows/f1-public-booking-lifecycle.yml' ':!.github/workflows/f1-public-booking-navigation.yml' ':!.github/workflows/f1-public-slot-conflict.yml' ':!apps/web/src/lib/ui/OwnerCalendarDayVisits.svelte' ':!apps/web/scripts/real-owner-browser-smoke.mjs' ':!scripts/ci-supervised-synthetic-worker.mjs'
-          git diff --exit-code 950af84e45325cc409b37118cacbdf5735defbd4 HEAD -- . ':!.github/workflows/f1-supervised-synthetic-worker-evidence.yml' ':!.github/workflows/f1-311-launcher-restore-evidence.yml' ':!.github/workflows/f1-public-booking-lifecycle.yml' ':!.github/workflows/f1-public-booking-navigation.yml' ':!.github/workflows/f1-public-slot-conflict.yml' ':!scripts/ci-supervised-synthetic-worker.mjs' ':!scripts/ci-persistent-launcher-smoke.mjs' ':!tests/local-booking/journey.py' ':!tests/local-booking/run.sh'
+          git diff --exit-code 3dbb12ec8fa5fadf2c99c1b8b5e928daab0437c0 HEAD -- . ':!.github/workflows/f1-311-launcher-restore-evidence.yml' ':!.github/workflows/f1-public-booking-lifecycle.yml' ':!.github/workflows/f1-public-booking-navigation.yml' ':!.github/workflows/f1-public-slot-conflict.yml' ':!.github/workflows/f1-supervised-synthetic-worker-evidence.yml' ':!apps/web/scripts/real-owner-browser-smoke.mjs' ':!apps/web/src/lib/ui/RealOwnerCalendarPage.svelte' ':!apps/api/test/public-booking-openapi.integration.test.ts' ':!docs/architecture/public-booking-link-contract.md' ':!packages/contracts/openapi/f1-public-booking-v1.json'
+          git diff --exit-code de1529b7953efa7cd0b744bcd30b228269fbee01 HEAD -- . ':!.github/workflows/f1-311-launcher-restore-evidence.yml' ':!.github/workflows/f1-public-booking-lifecycle.yml' ':!.github/workflows/f1-public-booking-navigation.yml' ':!.github/workflows/f1-public-slot-conflict.yml' ':!.github/workflows/f1-supervised-synthetic-worker-evidence.yml' ':!apps/api/test/public-booking-openapi.integration.test.ts' ':!docs/architecture/public-booking-link-contract.md' ':!packages/contracts/openapi/f1-public-booking-v1.json'
+          git diff --exit-code eeb077145829ddbb6e29d2e4ec4022fb3ae9bd76 HEAD -- . ':!.github/workflows/f1-311-launcher-restore-evidence.yml' ':!.github/workflows/f1-public-booking-lifecycle.yml' ':!.github/workflows/f1-public-booking-navigation.yml' ':!.github/workflows/f1-public-slot-conflict.yml' ':!.github/workflows/f1-supervised-synthetic-worker-evidence.yml' ':!apps/web/scripts/real-owner-browser-smoke.mjs' ':!apps/web/src/lib/ui/RealOwnerCalendarPage.svelte'
           test -f docker-compose.manual.yml
       - name: Install locked dependencies
         run: |
@@ -63,7 +64,7 @@ jobs:
       - name: Run persistent launcher lifecycle with real headless Chromium
         run: node --import tsx scripts/ci-persistent-launcher-smoke.mjs
   physical-cold-restore:
-    if: github.head_ref == 'integration/f1-worker-inspector-on-589'
+    if: github.head_ref == 'integration/f1-desktop-toolbar-public-contract-on-592'
     name: Physical cold restore / existing default booking journey
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -86,9 +87,10 @@ jobs:
         run: |
           set -euo pipefail
           git rev-parse HEAD
-          test "$(git rev-parse HEAD^)" = 5f34614db6b1ee600dc5cb9342898f9c107ebea3
-          git diff --exit-code 5f34614db6b1ee600dc5cb9342898f9c107ebea3 HEAD -- . ':!.github/workflows/f1-supervised-synthetic-worker-evidence.yml' ':!.github/workflows/f1-311-launcher-restore-evidence.yml' ':!.github/workflows/f1-public-booking-lifecycle.yml' ':!.github/workflows/f1-public-booking-navigation.yml' ':!.github/workflows/f1-public-slot-conflict.yml' ':!apps/web/src/lib/ui/OwnerCalendarDayVisits.svelte' ':!apps/web/scripts/real-owner-browser-smoke.mjs' ':!scripts/ci-supervised-synthetic-worker.mjs'
-          git diff --exit-code 950af84e45325cc409b37118cacbdf5735defbd4 HEAD -- . ':!.github/workflows/f1-supervised-synthetic-worker-evidence.yml' ':!.github/workflows/f1-311-launcher-restore-evidence.yml' ':!.github/workflows/f1-public-booking-lifecycle.yml' ':!.github/workflows/f1-public-booking-navigation.yml' ':!.github/workflows/f1-public-slot-conflict.yml' ':!scripts/ci-supervised-synthetic-worker.mjs' ':!scripts/ci-persistent-launcher-smoke.mjs' ':!tests/local-booking/journey.py' ':!tests/local-booking/run.sh'
+          test "$(git rev-parse HEAD^)" = 3dbb12ec8fa5fadf2c99c1b8b5e928daab0437c0
+          git diff --exit-code 3dbb12ec8fa5fadf2c99c1b8b5e928daab0437c0 HEAD -- . ':!.github/workflows/f1-311-launcher-restore-evidence.yml' ':!.github/workflows/f1-public-booking-lifecycle.yml' ':!.github/workflows/f1-public-booking-navigation.yml' ':!.github/workflows/f1-public-slot-conflict.yml' ':!.github/workflows/f1-supervised-synthetic-worker-evidence.yml' ':!apps/web/scripts/real-owner-browser-smoke.mjs' ':!apps/web/src/lib/ui/RealOwnerCalendarPage.svelte' ':!apps/api/test/public-booking-openapi.integration.test.ts' ':!docs/architecture/public-booking-link-contract.md' ':!packages/contracts/openapi/f1-public-booking-v1.json'
+          git diff --exit-code de1529b7953efa7cd0b744bcd30b228269fbee01 HEAD -- . ':!.github/workflows/f1-311-launcher-restore-evidence.yml' ':!.github/workflows/f1-public-booking-lifecycle.yml' ':!.github/workflows/f1-public-booking-navigation.yml' ':!.github/workflows/f1-public-slot-conflict.yml' ':!.github/workflows/f1-supervised-synthetic-worker-evidence.yml' ':!apps/api/test/public-booking-openapi.integration.test.ts' ':!docs/architecture/public-booking-link-contract.md' ':!packages/contracts/openapi/f1-public-booking-v1.json'
+          git diff --exit-code eeb077145829ddbb6e29d2e4ec4022fb3ae9bd76 HEAD -- . ':!.github/workflows/f1-311-launcher-restore-evidence.yml' ':!.github/workflows/f1-public-booking-lifecycle.yml' ':!.github/workflows/f1-public-booking-navigation.yml' ':!.github/workflows/f1-public-slot-conflict.yml' ':!.github/workflows/f1-supervised-synthetic-worker-evidence.yml' ':!apps/web/scripts/real-owner-browser-smoke.mjs' ':!apps/web/src/lib/ui/RealOwnerCalendarPage.svelte'
           bash scripts/ci/f1-gates.sh install
           pnpm build:runtime
       - name: Prepare isolated tools (no project dependency changes)
