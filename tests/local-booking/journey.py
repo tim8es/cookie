@@ -159,6 +159,56 @@ with smtplib.SMTP('127.0.0.1',{smtp_port},timeout=5) as smtp:
             link=owner.evaluate("navigator.clipboard.readText()")
             assert link==link_input.input_value() and urlsplit(link).path.startswith("/book/")
             publication_id=urlsplit(link).path.rsplit("/",1)[1]
+            # Focused ordinary navigation acceptance; no existing negative probes,
+            # registration of a customer, or Booking mutation in this test mode.
+            if os.environ.get("KUKI_PUBLIC_NAVIGATION_ONLY") == "1":
+                print("STAGE public-navigation-clean-context",flush=True)
+                ctx=browser.new_context(locale="ru-RU",timezone_id="UTC",device_scale_factor=1,color_scheme="light",viewport={"width":375,"height":812})
+                assert not ctx.cookies()
+                customer=ctx.new_page()
+                customer.set_default_timeout(10000)
+                booking_posts=[]
+                public_path="/v1/public/booking/"+publication_id
+                customer.on("request",lambda req: booking_posts.append(1) if req.method=="POST" and urlsplit(req.url).path==public_path+"/book" else None)
+                def check_public():
+                    assert customer.url==link
+                    customer.get_by_role("heading",name="Synthetic salon A",exact=True).wait_for()
+                    customer.get_by_text("Цена: 100 ₽",exact=True).wait_for()
+                    offer=customer.get_by_label("Услуга и мастер")
+                    assert offer.locator("option:checked").inner_text()=="Synthetic service · Synthetic staff"
+                    customer.get_by_label("Дата записи").fill("2090-03-01")
+                    with customer.expect_response(lambda res: urlsplit(res.url).path==public_path+"/slots" and res.request.method=="GET") as slots:
+                        customer.get_by_role("button",name="Показать время",exact=True).click()
+                    assert slots.value.status==200
+                    customer.get_by_label("Доступное время").locator('option[value="2090-03-01T09:00:00.000Z"]').wait_for(state="attached")
+                    customer.get_by_label("Доступное время").select_option("2090-03-01T09:00:00.000Z")
+                    assert customer.get_by_role("button",name="Продолжить ко входу",exact=True).is_enabled()
+                    assert customer.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+                customer.goto(link)
+                check_public()
+                print("CHECK public-direct-catalog-and-slots",flush=True)
+                print("STAGE public-navigation-reload",flush=True)
+                customer.reload()
+                check_public()
+                print("CHECK public-reload-catalog-and-slots",flush=True)
+                print("STAGE public-navigation-back",flush=True)
+                customer.goto(origin)
+                customer.get_by_role("button",name="Я представляю бизнес",exact=True).wait_for()
+                customer.go_back()
+                check_public()
+                print("CHECK public-back-catalog-and-slots",flush=True)
+                print("STAGE public-navigation-forward",flush=True)
+                customer.go_forward()
+                assert urlsplit(customer.url).path=="/"
+                customer.get_by_role("button",name="Я представляю бизнес",exact=True).wait_for()
+                customer.go_back()
+                check_public()
+                print("CHECK public-forward-and-return",flush=True)
+                assert not booking_posts, "Navigation and slot selection must not create a booking"
+                print("PASS #222 ordinary public navigation and fresh slots; no booking POST",flush=True)
+                ctx.close()
+                browser.close()
+                raise SystemExit(0)
             owner_token_response=urllib.request.Request(origin+"/v1/organizations/"+tenant+"/booking-link",method="GET",headers={"Authorization":"Bearer "+owner_token})
             with urllib.request.urlopen(owner_token_response) as response: assert response.status==200
             def api_json(path,token,method="GET",body=None,key=None):
