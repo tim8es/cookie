@@ -307,10 +307,12 @@ test(
       const startAt = date + "T09:00:00.000Z";
       const endAt = date + "T10:00:00.000Z";
       assert.ok(
-        slots.json().some(
-          (slot: { startAt: string; endAt: string }) =>
-            slot.startAt === startAt && slot.endAt === endAt,
-        ),
+        slots
+          .json()
+          .some(
+            (slot: { startAt: string; endAt: string }) =>
+              slot.startAt === startAt && slot.endAt === endAt,
+          ),
       );
       const created = await app.inject({
         method: "POST",
@@ -359,7 +361,9 @@ test(
       });
       checkResponse(ownerPath, "get", 200, finalState);
       assert.deepEqual(finalState.json(), { enabled: true, publication: null });
-      console.log("PASS #22 public link six operations match OpenAPI success DTOs");
+      console.log(
+        "PASS #22 public link six operations match OpenAPI success DTOs",
+      );
     } finally {
       try {
         await app.close();
