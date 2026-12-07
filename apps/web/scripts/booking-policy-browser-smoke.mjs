@@ -108,8 +108,8 @@ async function main() {
     assert.equal(exchange.status, 201, "synthetic owner fixture login");
     const token = (await exchange.json()).accessToken;
     assert.equal(typeof token, "string");
-    // Real authenticated HTTP for catalog/schedule fixtures, readback and
-    // owner-assisted B move only. Policy forms and customer actions use UI.
+    // Real authenticated HTTP for catalog/schedule fixtures and readback only.
+    // Policy forms and both customer and owner booking mutations use UI.
     const request = async (method, path, body, status = 200) => {
       const result = await fetch(origin + "v1/organizations/" + tenant + path, {
         method,
@@ -360,12 +360,102 @@ async function main() {
     await button("Проверить новое время", detail(a));
     await button("Подтвердить перенос", detail(a));
     await requireDom(cdp, "committed A move", q(row(a) + " time") + "?.dateTime===" + JSON.stringify(early));
-    // Owner assistance is an ordinary authorized fixture command, not a
-    // customer action or a claim that the owner calendar UI was exercised.
-    await post("/owner-calendar/" + b + "/reschedule?locationId=" + owner.locationId, { newStartAt: early }, 200);
-    console.log("#285 fixture: B moved by authorized owner HTTP, not owner calendar UI");
+    // Prove that the same customer-denied booking is still manageable by the
+    // authorized owner, using the compiled calendar, not a fixture mutation.
+    const beforeBTime = await evaluate(cdp, q(row(b) + " time") + "?.dateTime");
+    assert.equal(beforeBTime, initial);
+    const readB = async () => (await pool.query(
+      "SELECT id::text,status,start_at,staff_id::text,service_id::text,location_id::text,price_kopecks_snapshot::text FROM cookie_booking.bookings WHERE tenant_id=$1::uuid AND id=$2::uuid",
+      [tenant, b],
+    )).rows;
+    const beforeB = await readB();
+    assert.equal(beforeB.length, 1);
+    assert.equal(beforeB[0].start_at.toISOString(), initial);
+    assert.equal(beforeB[0].status, "Confirmed");
+    const movePath = "/v1/organizations/" + tenant + "/owner-calendar/" + b + "/reschedule";
+    const ownerPosts = [];
+    cdp.onEvent("Network.requestWillBeSent", ({ request }) => {
+      if (request.url.startsWith(origin) && request.method === "POST" &&
+          new URL(request.url).pathname === movePath) ownerPosts.push(JSON.parse(request.postData ?? "{}"));
+    });
+    const ownerScope = '.owner-booking-detail[data-booking-id="' + b + '"]';
+    const ownerDialog = ownerScope + " dialog[open]";
+    const calendarDate = ".owner-calendar input[type=date]";
+    const grid = ownerDialog + " .owner-reschedule-presentation";
+    const uiClick = async selector => {
+      await requireDom(cdp, "operable owner control " + selector,
+        q(selector) + "?.getClientRects().length && !" + q(selector) + ".disabled && " +
+        q(selector) + ".getAttribute('aria-disabled')!=='true'");
+      await evaluate(cdp, q(selector) + ".click()");
+    };
+    let ownerStep = "owner login";
+    try {
+      await logout(true);
+      await login(false);
+      ownerStep = "Календарь / филиал / дата исходного визита B";
+      await click('.real-owner-nav button[data-screen="calendar"]');
+      await requireDom(cdp, "calendar branch and date ready",
+        q(".owner-calendar select") + "?.value===" + JSON.stringify(owner.locationId) +
+        " && " + q(calendarDate) + "?.disabled===false");
+      await fill(cdp, calendarDate, initial.slice(0, 10), "change");
+      ownerStep = "Подробнее: визит B";
+      await uiClick(ownerScope + ' button[aria-expanded="false"]');
+      await requireDom(cdp, "owner detail identifies B",
+        q(ownerDialog + " .owner-visit-fields") + "?.innerText.includes(" + JSON.stringify(b) + ")" +
+        " && " + q(ownerDialog + " .owner-visit-time time") + "?.dateTime===" + JSON.stringify(initial));
+      ownerStep = "Перенести время";
+      await button("Перенести время", ownerDialog);
+      await requireDom(cdp, "owner reschedule form", q(grid));
+      // The relative UTC dates can cross midnight or a month boundary.
+      // Wait for the initial slot query before using any date navigation.
+      const initialDay = initial.slice(0, 10), targetDay = early.slice(0, 10);
+      const dateControl = day => grid + ' button[data-date="' + day + '"]';
+      if (initialDay !== targetDay) {
+        ownerStep = "Выбор даты нового интервала";
+        const initialDateButton = dateControl(initialDay);
+        await requireDom(cdp, "initial date grid unlocked",
+          q(initialDateButton) + "?.getAttribute('aria-disabled')==='false'");
+        if (initialDay.slice(0, 7) !== targetDay.slice(0, 7)) {
+          await uiClick(grid + ' button[aria-label="Предыдущий месяц"]');
+        }
+        await uiClick(dateControl(targetDay));
+      }
+      ownerStep = "Выбор свободного времени " + early;
+      const slot = grid + ' button[data-slot-start="' + early + '"]';
+      await uiClick(slot);
+      await requireDom(cdp, "exact server slot selected", q(slot) + "?.getAttribute('aria-pressed')==='true'");
+      ownerStep = "Проверить новое время";
+      await button("Проверить новое время", ownerDialog);
+      await requireDom(cdp, "owner review before mutation",
+        q(ownerDialog) + "?.innerText.includes('исходная стоимость сохранятся')");
+      assert.equal(ownerPosts.length, 0, "Preparation must not send a move command");
+      assert.deepEqual(await readB(), beforeB);
+      ownerStep = "Подтвердить перенос";
+      const responseMarker = responses.length;
+      await button("Подтвердить перенос", ownerDialog);
+      await poll("owner calendar POST acknowledged", () =>
+        responses.slice(responseMarker).some(r => r.path === movePath && r.status === 200));
+      assert.deepEqual(ownerPosts, [{ newStartAt: early }], "Exactly one browser move command for B");
+      await requireDom(cdp, "owner calendar released after confirmed move",
+        "!" + q(ownerDialog) + " && " + q(calendarDate) + "?.disabled===false");
+      assert.deepEqual(await readB(), [{ ...beforeB[0], start_at: new Date(early) }],
+        "Only the time changes for the same confirmed booking");
+      console.log("#285 browser: B moved after customer cutoff through the owner calendar UI");
+    } catch (error) {
+      const diagnostic = await evaluate(cdp, "(" + q(ownerDialog) + " || " +
+        q(".owner-calendar") + ")?.innerText?.slice(0,1500) || ''").catch(() => "");
+      console.error("#285 owner calendar blocked at:", ownerStep, diagnostic);
+      throw error;
+    }
+    await logout(false);
+    await login(true);
     await button("Обновить записи");
-    await requireDom(cdp, "refreshed B start", q(row(b) + " time") + "?.dateTime===" + JSON.stringify(early));
+    await requireDom(cdp, "customer history retains B ID and new time",
+      q(row(b) + " time") + "?.dateTime===" + JSON.stringify(early) +
+      " && " + q(row(b) + " .history-id") + "?.innerText.includes(" + JSON.stringify(b) + ")" +
+      " && document.querySelectorAll(" + JSON.stringify(row(b)) + ").length===1");
+    assert.notEqual(await evaluate(cdp, q(row(b) + " time") + "?.dateTime"), beforeBTime);
+    console.log("#285 browser: customer history shows the same B ID and the new server-confirmed time");
     // Refresh may preserve the selected row. Close it before reopening.
     if (await evaluate(cdp, "Boolean(" + q(row(a) + ' button[aria-expanded="true"]') + ")")) {
       await click(row(a) + ' button[aria-expanded="true"]');
@@ -386,7 +476,7 @@ async function main() {
     assert.deepEqual(await snapshots(), expected);
     assert.deepEqual(runtimeErrors, []);
     assert.deepEqual(external, []);
-    console.log("PASS #285 browser: owner policy edits and inheritance, A/B create and history, A move/cancel, B salon handoff; B owner-assisted move via fixture HTTP");
+    console.log("PASS #285 browser: owner policy edits and inheritance, A/B create and history, A move/cancel, B salon handoff; B owner-assisted move through calendar UI and fresh customer history");
   } finally {
     try {
       cdp?.close();
