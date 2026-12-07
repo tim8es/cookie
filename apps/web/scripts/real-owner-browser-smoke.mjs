@@ -372,7 +372,10 @@ async function captureRealVisual(cdp, key) {
         const move=toolbar?.querySelector(".calendar-move");
         const control=node=>({name:node.getAttribute("aria-label")||node.labels?.[0]?.textContent.trim()||node.textContent.trim(),
           bounds:box(node),enabled:!node.disabled,tabIndex:node.tabIndex,visible:node.checkVisibility(),
-          wordsFit:node.matches("button")?wordsFit(node):true});
+          wordsFit:node.matches("button")?wordsFit(node):true,
+          computed:{height:getComputedStyle(node).height,minHeight:getComputedStyle(node).minHeight,
+            minBlockSize:getComputedStyle(node).minBlockSize,boxSizing:getComputedStyle(node).boxSizing,
+            paddingBlockStart:getComputedStyle(node).paddingBlockStart,paddingBlockEnd:getComputedStyle(node).paddingBlockEnd}});
         const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),navTop,
           topControls:{
             header:box(document.querySelector('[data-component="PageHeader"]')),

@@ -638,9 +638,14 @@
       gap: 2px;
       padding: 3px;
     }
-    .owner-calendar-is-day .calendar-toolbar :global([data-component="Segment"] button) {
+    /* Target the actual Rhythm Button slot, not only its element tag.
+       Preserve a 44px minimum even when the shared Segment uses 40px. */
+    .owner-calendar-is-day .calendar-toolbar :global(.rhythm-segment[data-component="Segment"] > button[data-slot="button"]) {
       min-width: 0;
+      box-sizing: border-box;
+      height: auto;
       min-height: 44px;
+      min-block-size: 44px;
       padding: 6px 2px;
       font-size: 12px;
       white-space: nowrap;
