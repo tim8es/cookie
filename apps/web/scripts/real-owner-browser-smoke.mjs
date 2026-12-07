@@ -1009,6 +1009,79 @@ async function waitForm(cdp, name) {
   await requireDom(cdp, name, "document.querySelector('.owner-form input') && document.querySelector('h1')");
 }
 
+// #304: exercise only the existing mounted-form same-key retry contract.
+// The actual POST commits in the dedicated CI database. A browser-only lost
+// response and subsequent synthetic conflict must not resolve uncertainty.
+// No reload persistence, new route, recovery namespace or authorization change.
+async function verifyMountedSetupRetry(cdp, pool, owner, kind) {
+  const contract = {
+    service: { suffix:"services", entity:"cookie_catalog.services", receipt:"cookie_catalog.service_create_receipts", id:"service_id", retry:"Повторить сохранение" },
+    location: { suffix:"locations", entity:"cookie_tenancy.locations", receipt:"cookie_tenancy.location_create_receipts", id:"location_id", retry:"Повторить создание" },
+    staff: { suffix:"staff", entity:"cookie_staff.staff_profiles", receipt:"cookie_staff.staff_create_receipts", id:"staff_id", retry:"Повторить сохранение" },
+  }[kind];
+  const endpoint="/v1/organizations/"+owner.tenantId+"/"+contract.suffix;
+  // Table/column names are fixed by the three test cases, never user input.
+  const snapshot=async()=> (await pool.query(
+    "SELECT (SELECT count(*)::int FROM "+contract.entity+" WHERE tenant_id=$1::uuid) AS entities,"+
+    "(SELECT count(*)::int FROM "+contract.receipt+" WHERE tenant_id=$1::uuid) AS receipts,"+
+    "(SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM "+contract.entity+" e WHERE e.tenant_id=$1::uuid) AS records",
+    [owner.tenantId])).rows[0];
+  const before=await snapshot();
+  const fields=await evaluate(cdp,"[...document.querySelectorAll('.owner-form input,.owner-form select')].map(e=>e.value)");
+  await evaluate(cdp,"(()=>{"+
+    "const original=window.fetch;const state={attempts:[],original};window.__kuki304Mounted=state;"+
+    "window.fetch=async(input,init)=>{"+
+      "if(init?.method!=='POST'||new URL(String(input),location.href).pathname!=="+JSON.stringify(endpoint)+")return original.call(window,input,init);"+
+      "const attempt={key:new Headers(init.headers).get('idempotency-key'),body:init.body};state.attempts.push(attempt);"+
+      "if(state.attempts.length===2){attempt.status=409;return Response.json({error:'idempotency-conflict'},{status:409});}"+
+      "const response=await original.call(window,input,init);attempt.status=response.status;"+
+      "if(response.status===201||response.status===200)attempt.id=(await response.clone().json())["+JSON.stringify(kind)+"]?.id;"+
+      "if(state.attempts.length===1&&response.status===201)throw new Error('synthetic lost setup response after commit');"+
+      "return response;};})()");
+  const attempts=()=>evaluate(cdp,"window.__kuki304Mounted.attempts");
+  const frozen="(()=>{const form=document.querySelector('.owner-form');if(!form)return false;const fields=[...form.querySelectorAll('input,select')];return fields.length>0&&fields.every(e=>e.disabled)&&form.querySelector('button[type=submit]')?.textContent.trim()==="+JSON.stringify(contract.retry)+"&&!form.querySelector('button[type=submit]').disabled&&!!document.querySelector('.alert-error')&&!document.querySelector('.alert-ok');})()";
+  const assertFrozen=async()=>{
+    await requireDom(cdp,"#304 "+kind+" mounted unresolved form",frozen);
+    assert.deepEqual(await evaluate(cdp,"[...document.querySelectorAll('.owner-form input,.owner-form select')].map(e=>e.value)"),fields);
+  };
+  try {
+    await submitValidForm(cdp,".owner-form");
+    await assertFrozen();
+    const first=await attempts();
+    assert.equal(first.length,1);
+    assert.equal(first[0].status,201);
+    assert.ok(first[0].id&&first[0].key&&first[0].body);
+    const committed=await snapshot();
+    assert.equal(committed.entities,before.entities+1);
+    assert.equal(committed.receipts,before.receipts+1);
+    const receipt=await pool.query(
+      "SELECT "+contract.id+"::text AS id FROM "+contract.receipt+
+      " WHERE tenant_id=$1::uuid AND actor_identity_id=$2::uuid AND idempotency_key=$3",
+      [owner.tenantId,owner.identityId,first[0].key]);
+    assert.deepEqual(receipt.rows,[{id:first[0].id}]);
+    assert.ok(committed.records.some(row=>row.id===first[0].id));
+    // A later synthetic conflict does not prove the first commit failed.
+    await button(cdp,contract.retry);
+    await poll("#304 "+kind+" second response",async()=> (await attempts()).length===2);
+    await assertFrozen();
+    assert.ok(JSON.stringify(await snapshot())===JSON.stringify(committed));
+    await button(cdp,contract.retry);
+    await requireDom(cdp,"#304 "+kind+" confirmed same-key replay",
+      "document.querySelector('.alert-ok') && !document.querySelector('.alert-error') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    const final=await attempts();
+    assert.equal(final.length,3);
+    assert.deepEqual(final.map(a=>a.status),[201,409,200]);
+    assert.equal(new Set(final.map(a=>a.key)).size,1);
+    assert.equal(new Set(final.map(a=>a.body)).size,1);
+    assert.equal(final[2].id,first[0].id);
+    assert.ok(JSON.stringify(await snapshot())===JSON.stringify(committed),"Same-key replay must preserve committed entity and receipt");
+    assert.equal(await evaluate(cdp,"localStorage.length + sessionStorage.length"),0);
+    console.log("PASS #304 mounted "+kind+": real 201 lost, later synthetic 409 remains unresolved, same key/body 200 resolves exact ID, one entity and receipt");
+  } finally {
+    await evaluate(cdp,"(()=>{const state=window.__kuki304Mounted;if(state){window.fetch=state.original;delete window.__kuki304Mounted;}})()");
+  }
+}
+
 async function assertStored(pool, owner, locationId) {
   const result = await pool.query(
     `SELECT
@@ -1605,7 +1678,7 @@ async function main() {
     // Enter the business inputs explicitly, including the new buffer.
     await evaluate(cdp, "(() => {const n=document.querySelectorAll('.owner-form input[type=number]');n[0].value='45';n[0].dispatchEvent(new Event('input',{bubbles:true}));n[1].value='1200';n[1].dispatchEvent(new Event('input',{bubbles:true}));})()");
     await fill(cdp, ".owner-form input[name=post-service-buffer-minutes]", "15");
-    await submitValidForm(cdp, ".owner-form");
+    await verifyMountedSetupRetry(cdp, pool, owner, "service");
     await requireDom(cdp, "persisted service renders",
       "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Service') && document.querySelector('.list-items')?.innerText.includes('Буфер: 15 мин') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
     const serviceReadsBeforeFilter = responses.filter(r=>r.path.endsWith("/services")).length;
@@ -1674,7 +1747,7 @@ async function main() {
     await requireDom(cdp, "invalid location timezone retains input", "document.querySelector('.alert-error')?.innerText.includes('IANA') && document.querySelectorAll('.owner-form input')[1]?.value==='Invalid/Timezone'");
     assert.equal(responses.filter(r=>r.path.endsWith("/locations")).length,requestsBeforeInvalidLocation,"Invalid timezone must not send a create request");
     await fill(cdp, ".owner-form input[placeholder='Europe/Moscow']", BRANCH_ZONE);
-    await submitValidForm(cdp, ".owner-form");
+    await verifyMountedSetupRetry(cdp, pool, owner, "location");
     await requireDom(cdp, "browser-created branch saved",
       "document.querySelector('.list-items')?.innerText.includes(" + JSON.stringify(BRANCH_NAME) + ") && !document.querySelector('.owner-form button[type=submit]')?.disabled");
     const locationId = await assertBranch(pool, owner);
@@ -1732,7 +1805,7 @@ async function main() {
     assert.equal(await evaluate(cdp, "document.querySelector('.owner-form select').value"), locationId);
     await fill(cdp, ".owner-form input:nth-of-type(1)", "Synthetic E2E Staff");
     await evaluate(cdp, "(() => {const n=document.querySelectorAll('.owner-form input');n[0].value='Synthetic E2E Staff';n[0].dispatchEvent(new Event('input',{bubbles:true}));n[1].value='Stylist';n[1].dispatchEvent(new Event('input',{bubbles:true}));})()");
-    await submitValidForm(cdp, ".owner-form");
+    await verifyMountedSetupRetry(cdp, pool, owner, "staff");
     await requireDom(cdp, "persisted staff renders",
       "document.querySelector('.list-items')?.innerText.includes('Synthetic E2E Staff') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
     const staffReadsBeforeFilter = responses.filter(r=>r.path.endsWith("/staff")||r.path.endsWith("/services")).length;
@@ -3782,6 +3855,129 @@ async function main() {
         "!document.querySelector('.real-owner-nav, form')");
     }
     assert.deepEqual(unavailableApiRequests, [], "Unpublished salon URL triggered authenticated API");
+    // #304 narrow baseline: confirmed writes only, ordinary F5, no uncertain
+    // response injection, recovery route, stored request key or new permission.
+    // Use the existing separately registered synthetic owner, not a new fixture.
+    await viewport(cdp,1280,800);
+    script = await loadAndEnterTelegram(cdp, origin, signedProof(botToken,onboardingUserId), script, "business");
+    await requireDom(cdp,"#304 synthetic owner account",
+      "document.querySelector('.real-owner-nav') || document.querySelector('.identity-organization-list')?.innerText.includes("+JSON.stringify(onboardingOrganization)+")");
+    if (!await evaluate(cdp,"Boolean(document.querySelector('.real-owner-nav'))")) {
+      const chooseSalon = "[...document.querySelectorAll('.identity-organization-list button')].find(b=>b.textContent.includes("+JSON.stringify(onboardingOrganization)+")&&!b.disabled&&b.getClientRects().length)";
+      await requireDom(cdp,"#304 enabled synthetic salon choice","Boolean("+chooseSalon+")");
+      await evaluate(cdp,"("+chooseSalon+").click()");
+    }
+    // Selecting an organization is asynchronous. Wait for the actual
+    // authorized workspace and its reachable navigation, not the chooser.
+    await requireDom(cdp,"#304 owner workspace navigation ready",
+      "document.querySelector('.real-owner-nav') && [...document.querySelectorAll('.real-owner-nav button[data-screen=home]')].some(b=>!b.disabled&&b.getClientRects().length)");
+    await button(cdp,"Обзор");
+    // requireOverview() is specific to the other seeded salon, not this one.
+    await requireDom(cdp,"#304 same synthetic salon",
+      "document.querySelector('[data-component=PageHeader] h1')?.textContent.trim()==='Обзор' && document.querySelector('[data-component=PageHeader]')?.innerText.includes("+JSON.stringify(onboardingOrganization)+") && document.querySelector('.list-items')?.innerText.includes("+JSON.stringify(onboardingLocation)+")");
+    console.log("PASS #304 authenticated synthetic owner workspace and original branch loaded");
+    // Reload must use the real browser session, not replay a synthetic SDK proof.
+    await cdp.send("Page.removeScriptToEvaluateOnNewDocument",{identifier:script});
+    script = undefined;
+    const setupTenant = onboardingRows.rows[0].tenant_id;
+    const setupRoot = "/v1/organizations/"+setupTenant;
+    const setupRequests = new Map();
+    const setupReplies = [];
+    let setupWrites = 0;
+    cdp.onEvent("Network.requestWillBeSent", ({requestId,request})=>{
+      if(!request.url.startsWith(origin)) return;
+      const path = new URL(request.url).pathname;
+      if(!["/locations","/services","/staff"].some(suffix=>path===setupRoot+suffix)) return;
+      setupRequests.set(requestId,{path,method:request.method});
+      if(request.method==="POST") setupWrites++;
+    });
+    cdp.onEvent("Network.responseReceived",({requestId,response})=>{
+      const request=setupRequests.get(requestId);
+      if(request) setupReplies.push({...request,requestId,status:response.status});
+    });
+    const readSetupReply = async (since, suffix, method, status) => {
+      const reply=await poll("#304 "+method+" "+suffix+" "+status,()=>
+        setupReplies.slice(since).find(r=>r.path===setupRoot+suffix && r.method===method && r.status===status));
+      const value=await cdp.send("Network.getResponseBody",{requestId:reply.requestId});
+      assert.equal(value.base64Encoded,false);
+      return JSON.parse(value.body);
+    };
+    const setupState = async () => (await pool.query(
+      "SELECT " +
+      "(SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM cookie_tenancy.locations l WHERE l.tenant_id=$1::uuid) AS locations," +
+      "(SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM cookie_catalog.services s WHERE s.tenant_id=$1::uuid) AS services," +
+      "(SELECT jsonb_agg(to_jsonb(p) ORDER BY p.id) FROM cookie_staff.staff_profiles p WHERE p.tenant_id=$1::uuid) AS staff," +
+      "(SELECT count(*)::int FROM cookie_tenancy.location_create_receipts WHERE tenant_id=$1::uuid) AS location_receipts," +
+      "(SELECT count(*)::int FROM cookie_catalog.service_create_receipts WHERE tenant_id=$1::uuid) AS service_receipts," +
+      "(SELECT count(*)::int FROM cookie_staff.staff_create_receipts WHERE tenant_id=$1::uuid) AS staff_receipts",
+      [setupTenant])).rows[0];
+    const restoreConfirmed = async ({suffix,key,collection,name,id}) => {
+      const saved=await setupState();
+      const before=setupReplies.length, writes=setupWrites, auth=responses.length;
+      await cdp.send("Page.reload");
+      await poll("#304 browser session restored",()=>responses.slice(auth).some(r=>r.path==="/v1/auth/browser-session"&&r.status===200));
+      await requireDom(cdp,"#304 restored route and exact visible catalog record",
+        "location.pathname==="+JSON.stringify(suffix)+" && document.querySelector('.real-owner-nav') && [...document.querySelectorAll('.list-items [data-component=RecordRow]')].filter(r=>r.querySelector('strong')?.textContent.trim()==="+JSON.stringify(name)+").length===1");
+      const result=await readSetupReply(before,suffix,"GET",200);
+      const matches=result[collection].filter(record=>record.id===id);
+      assert.equal(matches.length,1);
+      assert.equal(matches[0].displayName,name);
+      assert.ok(saved[key].some(record=>record.id===id),"Confirmed HTTP ID must exist in PostgreSQL");
+      assert.ok(JSON.stringify(await setupState())===JSON.stringify(saved),"Setup rows or receipt counts changed on ordinary reload");
+      assert.equal(setupWrites,writes,"Reload must not repeat a setup POST");
+      assert.equal(responses.slice(auth).filter(r=>r.path==="/v1/auth/telegram/identity").length,0);
+      assert.equal(await evaluate(cdp,"localStorage.length + sessionStorage.length"),0);
+      console.log("PASS #304 confirmed "+collection+": F5 restored same server record ID, fresh GET, unchanged SQL/receipt counts, no new POST");
+    };
+    const setupBaseline=await setupState();
+    assert.equal(setupBaseline.locations.length,1);
+    assert.equal(setupBaseline.services,null);
+    assert.equal(setupBaseline.staff,null);
+    await button(cdp,"Филиалы");
+    await requireDom(cdp,"#304 location form ready","document.querySelector('.owner-form input') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    await fill(cdp,".owner-form input[placeholder='Студия на Невском']","Synthetic 304 Branch");
+    await fill(cdp,".owner-form input[placeholder='Europe/Moscow']","Europe/Moscow");
+    let checkpoint=setupReplies.length;
+    await submitValidForm(cdp,".owner-form");
+    await requireDom(cdp,"#304 confirmed location UI","document.querySelector('.list-items')?.innerText.includes('Synthetic 304 Branch') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    const setupLocation=(await readSetupReply(checkpoint,"/locations","POST",201)).location;
+    await restoreConfirmed({suffix:"/locations",key:"locations",collection:"locations",name:setupLocation.displayName,id:setupLocation.id});
+    await button(cdp,"Услуги");
+    await waitForm(cdp,"#304 service form");
+    await fill(cdp,".owner-form input:not([type=number])","Synthetic 304 Service");
+    await evaluate(cdp,"(()=>{const n=document.querySelectorAll('.owner-form input[type=number]');n[0].value='45';n[0].dispatchEvent(new Event('input',{bubbles:true}));n[1].value='1200';n[1].dispatchEvent(new Event('input',{bubbles:true}));})()");
+    await fill(cdp,".owner-form input[name=post-service-buffer-minutes]","15");
+    checkpoint=setupReplies.length;
+    await submitValidForm(cdp,".owner-form");
+    await requireDom(cdp,"#304 confirmed service UI","document.querySelector('.list-items')?.innerText.includes('Synthetic 304 Service') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    const setupService=(await readSetupReply(checkpoint,"/services","POST",201)).service;
+    await restoreConfirmed({suffix:"/services",key:"services",collection:"services",name:setupService.displayName,id:setupService.id});
+    await button(cdp,"Мастера");
+    await requireDom(cdp,"#304 staff form ready","document.querySelectorAll('.owner-form select').length===2");
+    await fill(cdp,".owner-form select",setupLocation.id,"change");
+    await requireDom(cdp,"#304 staff service selected","[...document.querySelectorAll('.owner-form select')].some(s=>s.value==="+JSON.stringify(setupService.id)+")");
+    await evaluate(cdp,"(()=>{const n=document.querySelectorAll('.owner-form input');n[0].value='Synthetic 304 Staff';n[0].dispatchEvent(new Event('input',{bubbles:true}));n[1].value='Stylist';n[1].dispatchEvent(new Event('input',{bubbles:true}));})()");
+    checkpoint=setupReplies.length;
+    await submitValidForm(cdp,".owner-form");
+    await requireDom(cdp,"#304 confirmed staff UI","document.querySelector('.list-items')?.innerText.includes('Synthetic 304 Staff') && !document.querySelector('.owner-form button[type=submit]')?.disabled");
+    const setupStaff=(await readSetupReply(checkpoint,"/staff","POST",201)).staff;
+    assert.ok(setupStaff.assignments.some(a=>a.locationId===setupLocation.id && a.serviceIds.includes(setupService.id)));
+    await fill(cdp,".staff-directory input[type=search]","Synthetic 304");
+    await fill(cdp,".owner-form input:nth-of-type(1)","Unsaved synthetic draft");
+    await requireDom(cdp,"#304 transient form and filter before F5","document.querySelector('.staff-directory input').value==='Synthetic 304' && document.querySelector('.owner-form input').value==='Unsaved synthetic draft'");
+    await restoreConfirmed({suffix:"/staff",key:"staff",collection:"staff",name:setupStaff.displayName,id:setupStaff.id});
+    const transient = await evaluate(cdp,"({filter:document.querySelector('.staff-directory input')?.value,form:document.querySelector('.owner-form input')?.value})");
+    assert.deepEqual(transient,{filter:"",form:""});
+    console.log("CHECK #304 ordinary F5 resets unsaved Staff draft and search filter; confirmed record restored from API");
+    const finalSetup=await setupState();
+    assert.equal(finalSetup.locations.length,2);
+    assert.equal(finalSetup.services.length,1);
+    assert.equal(finalSetup.staff.length,1);
+    assert.equal(finalSetup.location_receipts,setupBaseline.location_receipts+1);
+    assert.equal(finalSetup.service_receipts,setupBaseline.service_receipts+1);
+    assert.equal(finalSetup.staff_receipts,setupBaseline.staff_receipts+1);
+    assert.equal(setupWrites,3);
+    console.log("PASS #304 confirmed setup baseline: one new Location, Service and Staff receipt each; no replay after F5");
     await writeRealVisualManifest(cdp);
     console.log("PASS integrated real owner/customer browser: direct owner routes and history navigation, fresh protected reads and fail-closed revocation, Overview + Location + Service create/edit + Staff + ShiftPlan, staging activation/publication, real client catalog and opt-in Booking, PostgreSQL restart persistence, logout and 4 viewports.");
   } finally {
