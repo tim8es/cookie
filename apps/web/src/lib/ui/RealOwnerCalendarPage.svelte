@@ -5,6 +5,7 @@
   import Segment from "../components/rhythm/Segment.svelte";
   import ScrollArea from "../components/rhythm/ScrollArea.svelte";
   import MetricStrip from "../components/rhythm/MetricStrip.svelte";
+  import MetricToggle from "../components/rhythm/MetricToggle.svelte";
   import { calendarDateOptions, calendarWeekHeading, calendarPeriodMetrics } from "../owner-calendar-presentation";
   import { onMount, tick } from "svelte";
   import { buildWeekDayView, type WeekDaySelection } from "../owner-calendar-week-selection";
@@ -46,6 +47,14 @@
   let requestNumber = 0;
   let mounted = false;
   let expired = false;
+  let dayMetricStrip: { toggle: () => void } | undefined;
+  let dayMetricsExpanded = true;
+  const dayMetricsGridId = "owner-calendar-day-metrics-grid";
+  $: dayMetricsReady = !monthMode && days === 1 && !!data && !error && !!branches.length && !monthData &&
+    !loading && !expired && data.days === days && data.locationId === branchId && data.localDate === date;
+  function reflectDayMetricsExpanded(expanded: boolean): void {
+    dayMetricsExpanded = expanded;
+  }
   let showTimeline = false;
   let calendarRoot: HTMLElement;
   let lockedBookingId = "";
@@ -296,6 +305,10 @@
 <PageHeader title="Календарь записей" organization={session.organizationName}>
   {#snippet secondaryActions()}
     <ActionButton onclick={() => void load()} disabled={loading || expired || !!lockedBookingId}>Обновить</ActionButton>
+    {#if dayMetricsReady}
+      <MetricToggle targetId={dayMetricsGridId} expanded={dayMetricsExpanded}
+        compact disabled={!dayMetricStrip} onclick={() => dayMetricStrip?.toggle()} />
+    {/if}
   {/snippet}
 </PageHeader>
 
@@ -318,9 +331,13 @@
 {/snippet}
 
 <section bind:this={calendarRoot} tabindex="-1" class="owner-calendar" class:card={monthMode || days !== 1} class:owner-calendar-is-day={!monthMode && days === 1} class:owner-calendar-is-week={!monthMode && days === 7} aria-label="Календарь записей владельца">
-  {#if !monthMode && days === 1 && data && !error && branches.length && !monthData && !loading && !expired && data.days === days && data.locationId === branchId && data.localDate === date}
+  {#if dayMetricsReady && data}
     <div class="calendar-day-metrics">
-      {@render calendarMetrics(data)}
+      <MetricStrip bind:this={dayMetricStrip} label="Показатели дня филиала"
+        storageKey={"kuki:owner:calendar:metrics:" + session.tenantId}
+        items={calendarPeriodMetrics(data)} externalToggle gridId={dayMetricsGridId}
+        onExpandedChange={reflectDayMetricsExpanded} />
+      <p class="calendar-day-metric-note">Только подтверждённые записи за период. Время услуг — в границах периода, без буфера. Мастера — только с записями, не все доступные.</p>
     </div>
   {/if}
   <div class="calendar-day-layout" class:day-with-rail={!!data && !error && !!branches.length && !monthData && !monthMode && days === 1 && data.days === days && data.locationId === branchId && data.localDate === date && !loading && !expired}>
@@ -427,18 +444,22 @@
               <h3>{group.label}</h3>
               {#each group.entries as item (item.id)}
             <div class="schedule-summary day-visit-summary">
-              <div class="day-visit-content">
-                <strong>{item.serviceName}</strong>
-                <p>{item.staffName}</p>
-                <p>{calendarClock?.format(new Date(item.startAt))} — {calendarClock?.format(new Date(item.endAt))}</p>
-                <p>{prices.format(Number(item.priceKopecks) / 100)}</p>
-                <span class="status-pill">{statusNames[item.status]}</span>
-                {#key session}
-                  {#key data.locationId + "/" + data.localDate + "/" + data.days}
-                    <OwnerBookingDetail {session} {getCalendarFocus} fetcher={reads.fetch} locationId={data.locationId} bookingId={item.id} disabled={loading || expired} mutationBlocked={!!lockedBookingId && lockedBookingId !== item.id} tryLock={() => tryLock(item.id)} releaseLock={() => releaseLock(item.id)} onChanged={afterBookingChange} />
-                  {/key}
+              {#key session}
+                {#key data.locationId + "/" + data.localDate + "/" + data.days}
+                  <OwnerBookingDetail {session} {getCalendarFocus} fetcher={reads.fetch} locationId={data.locationId} bookingId={item.id} disabled={loading || expired} mutationBlocked={!!lockedBookingId && lockedBookingId !== item.id} tryLock={() => tryLock(item.id)} releaseLock={() => releaseLock(item.id)} onChanged={afterBookingChange}>
+                    {#snippet triggerContent(expanded)}
+                      <span class="day-visit-content">
+                        <strong>{item.serviceName}</strong>
+                        <span class="day-visit-staff">{item.staffName}</span>
+                        <span class="day-visit-interval">{calendarClock?.format(new Date(item.startAt))} — {calendarClock?.format(new Date(item.endAt))}</span>
+                        <span class="day-visit-price">{prices.format(Number(item.priceKopecks) / 100)}</span>
+                        <span class="status-pill">{statusNames[item.status]}</span>
+                        <span class="day-visit-disclosure">{expanded ? "Скрыть детали" : "Подробнее"} <span aria-hidden="true">›</span></span>
+                      </span>
+                    {/snippet}
+                  </OwnerBookingDetail>
                 {/key}
-              </div>
+              {/key}
             </div>
               {:else}
                 <p class="owner-form-note">Нет записей</p>
@@ -607,52 +628,83 @@
     min-width: 0;
     margin-block-end: 12px;
   }
-  .calendar-day-metrics :global(.rhythm-metrics-toggle) {
-    min-height: 44px;
-  }
-  .calendar-day-metrics > .owner-form-note {
+  /* The clarification is supporting text, not a second padded panel. */
+  .calendar-day-metric-note {
     margin: 6px 0 0;
+    color: var(--rhythm-muted, var(--muted-foreground));
+    font-size: 11px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
   }
-  /* RC9.4 eventRow -> compact VisitRow: one dense separated record with
-     8px horizontal rhythm. Keep the actual detail trigger and all fields. */
+  /* RC9.4 eventRow -> compact VisitRow (concept 265–310, 1187–1188):
+     the whole record is the native detail action, not a second button row.
+     Keep the full server-backed interval, staff, price, status and action text. */
   .owner-calendar-is-day .owner-calendar-group {
     padding: 8px;
   }
   .owner-calendar-is-day .day-visit-summary {
     display: block;
-    padding: 10px 8px;
+    padding: 0;
     border-bottom-color: var(--rhythm-line);
   }
-  .owner-calendar-is-day .day-visit-content {
+  .owner-calendar-is-day .day-visit-summary :global(.owner-booking-detail > button[data-slot="button"]) {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 90px;
+    height: auto;
+    padding: 12px 10px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--rhythm-ink);
+    text-align: start;
+    white-space: normal;
+    transition-property: color, background-color, box-shadow;
+  }
+  .owner-calendar-is-day .day-visit-summary :global(.owner-booking-detail > button[data-slot="button"]:hover:not(:disabled)) {
+    background: var(--rhythm-selected);
+  }
+  .owner-calendar-is-day .day-visit-summary :global(.owner-booking-detail > button[data-slot="button"]:focus-visible) {
+    outline: 2px solid var(--rhythm-focus);
+    outline-offset: -3px;
+  }
+  .day-visit-content {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
     align-items: start;
     gap: 4px 8px;
     min-width: 0;
+    width: 100%;
+    font-size: 12px;
+    line-height: 1.4;
+    font-weight: 400;
+    overflow-wrap: anywhere;
   }
-  .owner-calendar-is-day .day-visit-content > strong,
-  .owner-calendar-is-day .day-visit-content > p:nth-of-type(-n+2),
-  .owner-calendar-is-day .day-visit-content > :global(.owner-booking-detail) {
+  .day-visit-content > strong, .day-visit-staff, .day-visit-interval {
     grid-column: 1 / -1;
   }
-  .owner-calendar-is-day .day-visit-content > p {
-    margin: 0;
-    line-height: 1.4;
+  .day-visit-staff, .day-visit-interval, .day-visit-price {
+    color: var(--rhythm-muted);
     min-width: 0;
   }
-  .owner-calendar-is-day .day-visit-content > .status-pill {
+  .day-visit-content > .status-pill {
+    grid-column: 1;
     justify-self: start;
     max-width: 100%;
     white-space: normal;
     overflow-wrap: anywhere;
     padding: 3px 6px;
   }
-  .owner-calendar-is-day .day-visit-content > :global(.owner-booking-detail > button[data-slot="button"]) {
-    min-height: 44px;
+  .day-visit-price { grid-column: 1; }
+  .day-visit-disclosure {
+    grid-column: 2;
+    grid-row: 4 / span 2;
+    align-self: center;
+    color: var(--rhythm-ink);
+    font-weight: 600;
     max-width: 100%;
-    height: auto;
-    white-space: normal;
-    transition-property: color, background-color, border-color, box-shadow;
   }
   /* RC9.4 compact day controls. Keep the real controls, DOM order and
      native date picker; scope every override to the day view. */
