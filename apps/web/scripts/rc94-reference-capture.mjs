@@ -161,6 +161,15 @@ async function main() {
           const dates=panel ? document.querySelector(".day-split .datebar") : null;
           const header=panel ? document.querySelector(".rc9-page-header") : null;
           const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),panelScroll:panel.scrollTop,
+            composition:(()=>{
+              const metrics=document.querySelector(".workspace > .metrics-widget");
+              const grid=metrics?.querySelector(".metrics-grid");
+              const eventList=document.querySelector(".day-split .mobile-list");
+              const visible=node=>node?.getClientRects().length>0;
+              return {metrics:metrics?box(metrics):null,metricGrid:grid?box(grid):null,
+                eventList:visible(eventList)?box(eventList):null,
+                events:[...eventList?.querySelectorAll(".ui-visit-compact")??[]].filter(visible).map(node=>({bounds:box(node)}))};
+            })(),
             topControls:{header:header?box(header):null,toolbar:toolbar?box(toolbar):null,dateStrip:dates?box(dates):null,
               dateStripClient:dates?.clientWidth,dateStripScroll:dates?.scrollWidth},
             documentGeometry:{usable:document.documentElement.clientWidth,document:document.documentElement.scrollWidth,body:document.body.scrollWidth,
