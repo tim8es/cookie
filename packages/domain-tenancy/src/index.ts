@@ -5,6 +5,7 @@ export {
   LocationReplayConflict,
   createTenantLocation,
   listTenantLocations,
+  lockLocationForPublication,
   validateCreateLocation,
 } from "./locations.js";
 
