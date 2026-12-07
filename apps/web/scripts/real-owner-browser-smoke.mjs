@@ -2859,17 +2859,34 @@ async function main() {
     const moveOwnerRow = '[aria-label="Записи за выбранный период"] .owner-booking-detail[data-booking-id=' + JSON.stringify(realBooking.rows[0].id) + ']';
     const moveOwnerShowsStart = value => `(() => {
       const matches = document.querySelectorAll(${JSON.stringify(moveOwnerRow)});
-      const row = matches[0]?.closest('.schedule-summary');
-      const intervals = [...(row?.querySelectorAll(':scope > div > p') ?? [])]
-        .map(p => p.textContent.trim()).filter(text => text.includes(' — '));
+      const row = matches[0]?.closest('.day-visit-summary');
+      const trigger = matches[0]?.querySelector(':scope > button[aria-expanded]');
+      const intervals = [...(trigger?.querySelectorAll(':scope > .day-visit-content > .day-visit-interval') ?? [])]
+        .filter(node => node.checkVisibility()).map(node => node.textContent.trim());
       const expected = new Intl.DateTimeFormat('ru-RU', {
         timeZone: ${JSON.stringify(BRANCH_ZONE)}, dateStyle: 'short', timeStyle: 'short',
       }).format(new Date(${JSON.stringify(new Date(value).toISOString())}));
-      return matches.length === 1 && row?.querySelector('.status-pill')?.textContent.trim() === 'Подтверждена' &&
-        intervals.length === 1 && intervals[0].split(' — ')[0] === expected;
+      return matches.length === 1 && !!row && trigger?.checkVisibility() && !trigger.disabled &&
+        trigger.querySelector(':scope > .day-visit-content > .status-pill')?.textContent.trim() === 'Подтверждена' &&
+        intervals.length === 1 && intervals[0].split(' — ').length === 2 &&
+        intervals[0].split(' — ')[0] === expected;
     })()`;
-    await requireDom(moveOwnerCdp, "owner sees exact Booking before client move",
-      moveOwnerShowsStart(beforeMove.rows[0].start_at));
+    const moveOwnerCardEvidence = () => evaluate(moveOwnerCdp,`(() => {
+      const matches = document.querySelectorAll(${JSON.stringify(moveOwnerRow)});
+      const row = matches[0]?.closest('.day-visit-summary');
+      const trigger = matches[0]?.querySelector(':scope > button[aria-expanded]');
+      return {count:matches.length,bookingId:matches[0]?.dataset.bookingId,
+        legacyIntervalCount:row?.querySelectorAll(':scope > div > p').length,
+        intervals:[...(trigger?.querySelectorAll(':scope > .day-visit-content > .day-visit-interval')??[])].map(node=>node.textContent.trim()),
+        status:trigger?.querySelector(':scope > .day-visit-content > .status-pill')?.textContent.trim(),
+        visible:trigger?.checkVisibility(),enabled:trigger?!trigger.disabled:false};
+    })()`);
+    try {
+      await requireDom(moveOwnerCdp, "owner sees exact Booking before client move",
+        moveOwnerShowsStart(beforeMove.rows[0].start_at));
+    } finally {
+      console.log("B04_EXACT_BOOKING_BEFORE_MOVE "+JSON.stringify(await moveOwnerCardEvidence()));
+    }
     await cdp.send("Page.bringToFront");
 
     await requireDom(cdp,"customer visit starts collapsed","document.querySelector('.customer-history button[aria-expanded=false]') && ![...document.querySelectorAll('.customer-history button')].some(b=>b.textContent.trim()==='Перенести запись')");
@@ -3002,9 +3019,13 @@ async function main() {
     await poll("fresh owner calendar HTTP 200 after customer move", () =>
       moveOwnerResponses.slice(moveOwnerRefreshStart).some(r => r.status === 200 &&
         r.path === "/v1/organizations/" + owner.tenantId + "/owner-calendar"));
-    await requireDom(moveOwnerCdp, "same Confirmed Booking shows moved branch-local start",
-      moveOwnerShowsStart(afterMove.rows[0].start_at));
-    assert.equal(await evaluate(moveOwnerCdp, moveOwnerShowsStart(beforeMove.rows[0].start_at)), false);
+    try {
+      await requireDom(moveOwnerCdp, "same Confirmed Booking shows moved branch-local start",
+        moveOwnerShowsStart(afterMove.rows[0].start_at));
+      assert.equal(await evaluate(moveOwnerCdp, moveOwnerShowsStart(beforeMove.rows[0].start_at)), false);
+    } finally {
+      console.log("B04_EXACT_BOOKING_AFTER_MOVE "+JSON.stringify(await moveOwnerCardEvidence()));
+    }
     // Reuse the ordinary customer search in the isolated context, after the
     // confirmed move and owner calendar refresh, but before any cancellation.
     const readMovedAvailabilityBooking = () => pool.query(
