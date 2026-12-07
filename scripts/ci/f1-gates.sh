@@ -43,6 +43,22 @@ real_owner() {
   # Run the same real catalog scenario in QA and actual demo mode.
   env -u COOKIE_MANUAL_CANCEL_CUTOFF_MINUTES node scripts/local-staging.mjs verify
   COOKIE_MANUAL_CANCEL_CUTOFF_MINUTES=90 node --import tsx scripts/local-staging.mjs verify-demo
+  # #285: isolated policy-mode build and disposable loopback PostgreSQL.
+  # Preserve the ordinary production build and all existing gates.
+  pnpm --filter @cookie/web exec vite build --mode booking-policy-staging
+  (
+    local container binding port
+    container=$(docker run --rm -d --pull=never \
+      -e POSTGRES_USER=cookie_ci -e POSTGRES_PASSWORD=cookie_ci \
+      -e POSTGRES_DB=cookie_ci -p 127.0.0.1::5432 postgres:16-alpine)
+    trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+    timeout 60 bash -c 'until docker exec "$1" pg_isready -h 127.0.0.1 -U cookie_ci -d cookie_ci >/dev/null 2>&1; do sleep 1; done' _ "$container"
+    binding=$(docker port "$container" 5432/tcp)
+    port=${binding##*:}
+    [[ "$binding" == 127.0.0.1:* && "$port" =~ ^[0-9]+$ ]]
+    CI=true TEST_DATABASE_URL="postgresql://cookie_ci:cookie_ci@127.0.0.1:${port}/cookie_ci" \
+      node apps/web/scripts/booking-policy-browser-smoke.mjs
+  )
 }
 staging_readiness() { bash scripts/ci-staging-readiness.test.sh; }
 staging_runtime() { bash scripts/ci-staging-compose-smoke.sh; }
