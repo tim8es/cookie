@@ -20,7 +20,7 @@
 </script>
 
 {#if visits !== null}
-  <aside class="day-visits" aria-label="Визиты дня">
+  <aside class="day-visits" class:compact-day={data.days === 1} aria-label="Визиты дня">
     <header class="day-visits-head">
       <h2>Визиты дня</h2>
       <span>{visits.length}</span>
@@ -133,6 +133,28 @@
   .day-visits-list li :global(.rhythm-copy small) {
     font-size: 12px;
     line-height: 1.35;
+  }
+  /* RC9.4 inspector-row (44, 1337): 13px subject, 11px supporting
+     copy, 10px vertical padding and a 46px minimum native row. Unlike
+     the prototype, we must keep both real staff and booking status.
+     Let the two supporting fields share a line when they fit, otherwise
+     wrap naturally without clipping; preserve DOM order and labels. */
+  .compact-day .day-visits-list li :global(.rhythm-copy) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 6px;
+  }
+  .compact-day .day-visits-list li :global(.rhythm-copy strong) {
+    flex: 0 0 100%;
+    min-width: 0;
+  }
+  .compact-day .day-visits-list li :global(.rhythm-copy small) {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 11px;
+    line-height: 1.4;
   }
   @media (min-width: 1100px) {
     .day-visits :global(.day-visits-scroll) {
