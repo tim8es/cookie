@@ -3,7 +3,7 @@ name: F1 public booking navigation (#222)
 on:
   pull_request:
     branches:
-      - integration/f1-policy-availability-day-metrics-on-571
+      - test/f1-public-lifecycle-and-launcher-on-587
 
 permissions:
   contents: read
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   positive-public-booking:
-    if: github.head_ref == 'integration/f1-b04-public-setup-acceptance-on-574'
+    if: github.head_ref == 'integration/f1-worker-inspector-on-589'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -36,9 +36,9 @@ jobs:
         run: |
           set -euo pipefail
           git rev-parse HEAD
-          test "$(git rev-parse HEAD^)" = 908d13d66ac52c6a23990ca8abe37b2adcaa9a0c
-          git diff --exit-code 908d13d66ac52c6a23990ca8abe37b2adcaa9a0c HEAD -- . ':!apps/web/scripts/rc94-reference-capture.mjs' ':!apps/web/scripts/real-owner-browser-smoke.mjs' ':!apps/web/src/lib/components/rhythm/MetricStrip.svelte' ':!apps/web/src/lib/components/rhythm/MetricToggle.svelte' ':!apps/web/src/lib/ui/OwnerBookingDetail.svelte' ':!apps/web/src/lib/ui/RealOwnerCalendarPage.svelte' ':!.github/workflows/f1-public-booking-navigation.yml' ':!.github/workflows/f1-public-slot-conflict.yml' ':!apps/web/scripts/booking-policy-browser-smoke.mjs' ':!tests/local-booking/journey.py' ':!tests/local-booking/run.sh'
-          git diff --exit-code d9c5b890f5d0080a292d7d02127b4dc963a1ce39 HEAD -- . ':!apps/web/scripts/real-owner-browser-smoke.mjs' ':!.github/workflows/f1-public-booking-navigation.yml' ':!.github/workflows/f1-public-slot-conflict.yml' ':!apps/web/scripts/booking-policy-browser-smoke.mjs' ':!tests/local-booking/journey.py' ':!tests/local-booking/run.sh'
+          test "$(git rev-parse HEAD^)" = 5f34614db6b1ee600dc5cb9342898f9c107ebea3
+          git diff --exit-code 5f34614db6b1ee600dc5cb9342898f9c107ebea3 HEAD -- . ':!.github/workflows/f1-supervised-synthetic-worker-evidence.yml' ':!.github/workflows/f1-311-launcher-restore-evidence.yml' ':!.github/workflows/f1-public-booking-lifecycle.yml' ':!.github/workflows/f1-public-booking-navigation.yml' ':!.github/workflows/f1-public-slot-conflict.yml' ':!apps/web/src/lib/ui/OwnerCalendarDayVisits.svelte' ':!apps/web/scripts/real-owner-browser-smoke.mjs' ':!scripts/ci-supervised-synthetic-worker.mjs'
+          git diff --exit-code 950af84e45325cc409b37118cacbdf5735defbd4 HEAD -- . ':!.github/workflows/f1-supervised-synthetic-worker-evidence.yml' ':!.github/workflows/f1-311-launcher-restore-evidence.yml' ':!.github/workflows/f1-public-booking-lifecycle.yml' ':!.github/workflows/f1-public-booking-navigation.yml' ':!.github/workflows/f1-public-slot-conflict.yml' ':!scripts/ci-supervised-synthetic-worker.mjs' ':!scripts/ci-persistent-launcher-smoke.mjs' ':!tests/local-booking/journey.py' ':!tests/local-booking/run.sh'
           bash scripts/ci/f1-gates.sh install
           pnpm build:runtime
       - name: Prepare isolated tools (no project dependency changes)
