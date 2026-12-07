@@ -428,7 +428,29 @@ async function captureRealVisual(cdp, key) {
             paddingBlockStart:getComputedStyle(node).paddingBlockStart,paddingBlockEnd:getComputedStyle(node).paddingBlockEnd,
             transitionProperty:getComputedStyle(node).transitionProperty,transitionDuration:getComputedStyle(node).transitionDuration},
           animations:node.getAnimations().map(a=>({property:a.transitionProperty??null,playState:a.playState}))});
+        const metric=dayLayout?.parentElement?.querySelector(":scope > .calendar-day-metrics");
+        const metricStrip=metric?.querySelector('[data-component="MetricStrip"]');
+        const metricToggle=metricStrip?.querySelector("button");
+        const eventList=calendarCard?.querySelector(".owner-calendar-groups");
         const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),navTop,
+          composition:{
+            metrics:metric?box(metric):null,metricStrip:metricStrip?box(metricStrip):null,
+            metricGrid:metricStrip?box(metricStrip.querySelector(".rhythm-metrics-grid")):null,
+            metricToggle:metricToggle?control(metricToggle):null,
+            metricValues:[...metricStrip?.querySelectorAll(".rhythm-metric")??[]].map(n=>({value:n.querySelector("strong")?.textContent.trim(),label:n.querySelector("span")?.textContent.trim()})),
+            eventList:eventList?box(eventList):null,
+            events:[...eventList?.querySelectorAll(".day-visit-summary")??[]].map(row=>{
+              const button=row.querySelector(".owner-booking-detail > button");
+              const content=row.querySelector(".day-visit-content");
+              return {bounds:box(row),service:content.querySelector("strong")?.textContent.trim(),
+                staff:content.querySelector("p:nth-of-type(1)")?.textContent.trim(),
+                interval:content.querySelector("p:nth-of-type(2)")?.textContent.trim(),
+                price:content.querySelector("p:nth-of-type(3)")?.textContent.trim(),
+                status:content.querySelector(".status-pill")?.textContent.trim(),
+                action:button?control(button):null,
+                fits:row.scrollWidth<=row.clientWidth+1&&content.scrollWidth<=content.clientWidth+1};
+            })
+          },
           topControls:{
             header:box(document.querySelector('[data-component="PageHeader"]')),
             toolbar:box(toolbar),dateStrip:box(dateStrip),segment:box(segment),move:box(move),
@@ -478,6 +500,24 @@ async function captureRealVisual(cdp, key) {
         const file=key+"-"+width+"-top.png";
         writeFileSync(join(visualDir,file),bytes,{flag:"wx"});
         const controls=top.dayGeometry.topControls;
+        const composition=top.dayGeometry.composition;
+        assert.ok(composition.metrics&&composition.metricStrip&&composition.metricToggle&&composition.eventList,
+          "B-04 must render real metrics and event list");
+        assert.ok(composition.metrics.bottom<=top.dayGeometry.layout.top+1&&
+          Math.abs(composition.metrics.width-top.dayGeometry.layout.width)<=1,
+          "B-04 metrics must precede and span the calendar split: "+JSON.stringify(composition));
+        assert.ok(composition.metricToggle.enabled&&composition.metricToggle.tabIndex===0&&
+          composition.metricToggle.bounds.height>=44&&composition.metricToggle.name,
+          "B-04 metric disclosure must remain accessible");
+        assert.deepEqual(composition.metricValues.map(m=>m.label),["Подтверждённые записи","Забронировано","Мастера с записями"]);
+        assert.equal(composition.metricValues[0].value,String(dayFixture.visits.length));
+        assert.equal(composition.events.length,dayFixture.visits.length);
+        assert.deepEqual(composition.events.map(e=>e.service).sort(),dayFixture.visits.map(v=>v.service).sort());
+        assert.ok(composition.events.every(e=>e.staff&&e.interval&&e.price&&e.status==="Подтверждена"&&
+          e.fits&&e.action?.enabled&&e.action.tabIndex===0&&e.action.name&&e.action.bounds.height>=44&&
+          e.bounds.left>=-1&&e.bounds.right<=top.dayGeometry.usableWidth+1),
+          "B-04 compact events must retain fields and reachable detail actions: "+JSON.stringify(composition));
+        console.log("B04_COMPOSITION "+JSON.stringify({width,composition}));
         const all=[...controls.fields,...controls.moveButtons,...controls.segmentButtons,...controls.dates];
         assert.deepEqual([controls.fields.length,controls.moveButtons.length,controls.segmentButtons.length,controls.dates.length],[2,3,3,7]);
         assert.ok(all.every(c=>c.name&&c.enabled&&c.visible&&c.tabIndex===0&&c.wordsFit&&
