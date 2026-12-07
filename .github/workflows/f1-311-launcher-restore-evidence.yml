@@ -1,0 +1,214 @@
+name: F1 persistent launcher and physical restore evidence (#311)
+
+on:
+  pull_request:
+    branches:
+      - integration/f1-b04-public-setup-acceptance-on-574
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  persistent-launcher:
+    if: github.head_ref == 'test/f1-311-launcher-cold-restore-on-583'
+    name: Persistent staging:local stop/restart / PostgreSQL state
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "26"
+      - name: Guard exact #583 product tree and clean checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=b7f75b2ab76e7f43fdb2f7e2a2e5e5952c3b2c29
+          git cat-file -e "${base}^{commit}"
+          test "$(git rev-parse HEAD^)" = "$base"
+          test -z "$(git status --porcelain)"
+          test ! -e .tmp/manual-staging
+          test ! -e dist
+          test ! -e apps/web/dist
+          git diff --exit-code "$base" HEAD -- . \
+            ':!.github/workflows/f1-311-launcher-restore-evidence.yml' \
+            ':!scripts/ci-persistent-launcher-smoke.mjs'
+          test -f docker-compose.manual.yml
+      - name: Install locked dependencies
+        run: |
+          npm install --global corepack@0.36.0
+          corepack enable
+          test "$(pnpm --version)" = 10.24.0
+          pnpm install --frozen-lockfile
+      - name: Locate runner Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          chrome="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
+          test -n "$chrome"
+          printf 'KUKI_CHROME_BIN=%s\n' "$chrome" >> "$GITHUB_ENV"
+          docker version >/dev/null
+          docker compose version
+      - name: Run persistent launcher lifecycle with real headless Chromium
+        run: node --import tsx scripts/ci-persistent-launcher-smoke.mjs
+  physical-cold-restore:
+    if: github.head_ref == 'test/f1-311-launcher-cold-restore-on-583'
+    name: Physical cold restore / existing default booking journey
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "26"
+      - name: Verify exact product tree and build runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD^)" = b7f75b2ab76e7f43fdb2f7e2a2e5e5952c3b2c29
+          git diff --exit-code b7f75b2ab76e7f43fdb2f7e2a2e5e5952c3b2c29 HEAD -- . ':!.github/workflows/f1-311-launcher-restore-evidence.yml' ':!scripts/ci-persistent-launcher-smoke.mjs'
+          bash scripts/ci/f1-gates.sh install
+          pnpm build:runtime
+      - name: Prepare isolated tools (no project dependency changes)
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/kuki-public-booking-tools"
+          mkdir -m 700 "$tools"
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --save-exact @sparticuz/chromium@140.0.0
+          python -m pip install --disable-pip-version-check --target "$tools/mail-test" playwright==1.55.0 aiosmtpd==1.4.6
+          test "$(id -u)" -ne 0
+          test -x /usr/lib/postgresql/16/bin/initdb
+          test -x /usr/lib/postgresql/16/bin/pg_ctl
+          /usr/lib/postgresql/16/bin/postgres --version
+          PYTHONPATH="$tools/mail-test" python -c 'import aiosmtpd, playwright.sync_api'
+      - name: Prepare private evidence copy of existing default journey
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object tests/local-booking/run.sh)" = a73a77fd82901eb5418db63befa8d937dba379d6
+          test "$(git hash-object tests/local-booking/journey.py)" = 56ba8ed40a34ccfba0a8ad1f6b29853b64c46684
+          test "$(git hash-object tests/local-booking/stand.mjs)" = cbaa572c585bd4e386c56ccf44bf98d4c7a7ac87
+          test "$(git hash-object tests/local-booking/fixture-update.mjs)" = 4da4a87ca79f1f78f28bf66e052564e5696e7f5c
+          test ! -e tests/local-booking-restore
+          cp -R tests/local-booking tests/local-booking-restore
+          python - <<'PY'
+          from pathlib import Path
+          folder = Path("tests/local-booking-restore")
+          shell = folder / "run.sh"
+          s = shell.read_text()
+          assert s.count("python tests/local-booking/journey.py") == 3
+          s = s.replace("python tests/local-booking/journey.py", "python tests/local-booking-restore/journey.py")
+          shell.write_text(s)
+          journey = folder / "journey.py"
+          s = journey.read_text()
+          # #581 uses a whole-record native button, with the same aria-expanded
+          # contract; select it by the exact booking ID parent and state, not
+          # the old short accessible name. Preserve all detail assertions.
+          for name in ("owner_card", "race_card"):
+              old = name + '.get_by_role("button",name="Подробнее",exact=True).click()'
+              assert s.count(old) == 1
+              s = s.replace(old, name + """.locator('button[aria-expanded="false"]').click()""")
+          # Exact previously green #568 close-before-second-record sequence.
+          anchor = '            if race_booking_id:\n                race_card=calendar.locator('
+          assert s.count(anchor) == 1
+          s = s.replace(anchor, (
+              '            if race_booking_id:\n'
+              '                owner_card.locator("dialog[open]").get_by_role("button",name="Закрыть карточку",exact=True).click()\n'
+              '                owner_card.locator("dialog[open]").wait_for(state="hidden")\n'
+              '                print("CHECK first-calendar-modal-closed",flush=True)\n'
+              '                race_card=calendar.locator('
+          ))
+          # Confirm that the exact resulting Python source compiles.
+          compile(s, str(journey), "exec")
+          journey.write_text(s)
+          PY
+          bash -n tests/local-booking-restore/run.sh
+          git diff --exit-code HEAD -- tests/local-booking
+      - name: Default booking journey and physical restore on disposable loopback PostgreSQL
+        id: public_booking
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tools="$RUNNER_TEMP/kuki-public-booking-tools"
+          log=$(mktemp "$RUNNER_TEMP/kuki-public-booking-log.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          # No real secrets or external mail: the existing journey uses its own
+          # generated synthetic credentials and a loopback-only SMTP mailbox.
+          # Never publish raw failure logs, URLs, MIME, profiles or DB backups.
+          status=0
+          KUKI_TEST_TOOLS_DIR="$tools" KUKI_TEST_PG_BIN=/usr/lib/postgresql/16/bin \
+            env -u KUKI_PUBLIC_NAVIGATION_ONLY -u KUKI_PUBLIC_SLOT_CONFLICT_ONLY bash tests/local-booking-restore/run.sh >"$log" 2>&1 || status=$?
+          # Emit only fixed allowlisted labels or numeric locations/counters.
+          python - "$log" <<'PY'
+          import re, sys
+          stages = ["chromium-prepare","postgres-version","postgres-init","postgres-start","database-create","migrations","published-scope-test","browser-journey","postgres-restart","restart-assertions","cold-backup","restore-start","restore-assertions","owner-setup","owner-publish","client-clean-context","client-auth-and-selection","client-confirm","publication-replay","client-history","revoke-reissue","owner-calendar","second-calendar-detail"]
+          checks = ["client-confirmed-201-revalidated-price","client-history-matched","first-calendar-detail-matched","second-calendar-detail-matched","first-calendar-modal-closed","race-booked","race-revoked"]
+          fixed = {"STAGE " + x for x in stages} | {"CHECK " + x for x in checks}
+          fixed |= {
+              "PASS ordinary owner UI published and copied the persistent link",
+              "PASS owner revoke/reissue generated new link; old link denied; existing booking remains in client history and owner calendar",
+          }
+          prefixes = ("PASS PostgreSQL restart", "PASS cold backup restored into separate cluster and new database")
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as source:
+              for raw in source:
+                  line = raw.strip()
+                  if line in fixed:
+                      print(line)
+                      continue
+                  for prefix in prefixes:
+                      if line == prefix or line.startswith(prefix + " "):
+                          print(prefix)
+                          break
+                  else:
+                      m = re.fullmatch(r'STAGE_ERROR run\.sh line=(\d+) exit=(\d+)', line)
+                      if m:
+                          print(f"STAGE_ERROR run.sh line={m[1]} exit={m[2]}")
+                      m = re.fullmatch(r'File "[^"]*/tests/local-booking-restore/journey\.py", line (\d+), in [a-zA-Z_<>]+', line)
+                      if m:
+                          print(f"DIAG journey.py line={m[1]}")
+                      m = re.fullmatch(r'# (tests|pass|fail|skipped) (\d+)', line)
+                      if m:
+                          print(f"DB_TEST {m[1]}={m[2]}")
+                      m = re.fullmatch(r'(ok|not ok) (\d+) - published booking scope isolates organizations, locations and grants(?: #.*)?', line)
+                      if m:
+                          print(f"DB_TEST published-scope={m[1]}")
+                      m = re.match(r'^(?:playwright\._impl\._errors\.)?(TimeoutError|AssertionError|RuntimeError|CalledProcessError|ConnectionRefusedError|ModuleNotFoundError|HTTPError)(?::|$)', line)
+                      if m:
+                          print(f"DIAG exception={m[1]}")
+          PY
+          if [[ "$status" -ne 0 ]]; then
+            echo "Public booking journey failed (exit $status); raw logs withheld to protect synthetic auth proofs."
+            exit "$status"
+          fi
+          for marker in \
+            'PASS ordinary owner UI published and copied the persistent link' \
+            'PASS owner revoke/reissue generated new link; old link denied; existing booking remains in client history and owner calendar' \
+            'PASS PostgreSQL restart' \
+            'PASS cold backup restored into separate cluster and new database'; do
+            grep -Fq "$marker" "$log"
+          done
+          echo 'PASS #311 existing default booking journey, restart and physical restore'
