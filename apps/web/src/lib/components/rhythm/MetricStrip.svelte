@@ -1,20 +1,29 @@
 <script lang="ts">
   import type { MetricItem } from "./contracts.js";
+  import MetricToggle from "./MetricToggle.svelte";
 
   let {
     items,
     storageKey,
     label = "Показатели раздела",
     initiallyExpanded = true,
+    externalToggle = false,
+    gridId,
+    onExpandedChange,
   }: {
     items: readonly MetricItem[];
     storageKey: string;
     label?: string;
     initiallyExpanded?: boolean;
+    /** An external MetricToggle may render in the owning PageHeader. */
+    externalToggle?: boolean;
+    gridId?: string;
+    onExpandedChange?: (expanded: boolean) => void;
   } = $props();
 
   let expanded = $state(initiallyExpanded);
-  const targetId = $props.id();
+  const generatedId = $props.id();
+  const targetId = $derived(gridId ?? generatedId);
 
   // A mounted widget may be reused for another role, organization or screen.
   // Always hydrate the preference for the *current* scope, not the last one.
@@ -33,7 +42,9 @@
     expanded = next;
   });
 
-  function toggle() {
+  $effect(() => { onExpandedChange?.(expanded); });
+
+  export function toggle() {
     expanded = !expanded;
     try {
       localStorage.setItem(storageKey, expanded ? "shown" : "hidden");
@@ -44,13 +55,11 @@
 </script>
 
 <section class="rhythm-metrics" data-component="MetricStrip" data-expanded={expanded} aria-label={label}>
-  <div class="rhythm-metrics-toolbar">
-    <button type="button" class="rhythm-metrics-toggle" aria-controls={targetId}
-      aria-expanded={expanded} onclick={toggle}>
-      {expanded ? "Скрыть показатели" : "Показать показатели"}
-      <span aria-hidden="true">{expanded ? "⌃" : "⌄"}</span>
-    </button>
-  </div>
+  {#if !externalToggle}
+    <div class="rhythm-metrics-toolbar">
+      <MetricToggle {targetId} {expanded} onclick={toggle} />
+    </div>
+  {/if}
   <div class="rhythm-metrics-grid" id={targetId} hidden={!expanded}>
     {#each items as metric (metric.id)}
       <div class="rhythm-metric">

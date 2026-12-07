@@ -373,6 +373,42 @@ async function captureRealVisual(cdp, key) {
           document.querySelectorAll(".day-visits-list [data-component=VisitRow]").length===3 &&
           !document.querySelector("dialog[open]")`);
       }
+      if(key==="B-04-day-visits"){
+        // Activate the actual header control via native keyboard events at every viewport.
+        const selector='[data-component="PageHeader"] .rhythm-metrics-toggle';
+        await requireDom(cdp,"B-04 header metric toggle ready",`document.querySelector(${JSON.stringify(selector)})?.disabled===false`);
+        const snapshot=()=>evaluate(cdp,`(()=>{
+          const b=document.querySelector(${JSON.stringify(selector)}),g=document.getElementById(b.getAttribute("aria-controls"));
+          const r=b.getBoundingClientRect();
+          return {expanded:b.getAttribute("aria-expanded"),hidden:g.hidden,display:getComputedStyle(g).display,
+            name:b.getAttribute("aria-label"),focus:document.activeElement===b,hit:b.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)),
+            width:r.width,height:r.height,tabIndex:b.tabIndex,unique:document.querySelectorAll(".rhythm-metrics-toggle").length,
+            targetMatches:g===document.querySelector(".calendar-day-metrics .rhythm-metrics-grid"),
+            noteVisible:document.querySelector(".calendar-day-metric-note").checkVisibility()};
+        })()`);
+        await evaluate(cdp,`(async()=>{window.scrollTo(0,0);document.querySelector(${JSON.stringify(selector)}).focus({preventScroll:true});
+          await new Promise(r=>requestAnimationFrame(r));})()`);
+        const before=await snapshot();
+        assert.ok(before.focus&&before.hit&&before.width>=44&&before.height>=44&&before.tabIndex===0&&before.unique===1&&before.targetMatches&&before.noteVisible);
+        assert.equal(before.expanded,"true");
+        const activate=async(mode,expanded)=>{
+          const enter=mode==="Enter",key=enter?"Enter":" ",code=mode,windowsVirtualKeyCode=enter?13:32,text=enter?"\r":" ";
+          await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key,code,windowsVirtualKeyCode,text,unmodifiedText:text});
+          await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key,code,windowsVirtualKeyCode});
+          await requireDom(cdp,"B-04 metric "+mode+" state",`document.querySelector(${JSON.stringify(selector)})?.getAttribute("aria-expanded")==="${expanded}" &&
+            document.querySelector(".calendar-day-metrics .rhythm-metrics-grid").hidden===${!expanded}`);
+          const state=await snapshot();
+          assert.ok(state.focus&&state.hit&&state.width>=44&&state.height>=44&&state.noteVisible&&state.targetMatches&&state.unique===1);
+          assert.equal(state.name,expanded?"Скрыть показатели":"Показать показатели");
+          assert.equal(state.display==="none",!expanded);
+          await measureB04Document(cdp,width);
+          return state;
+        };
+        const collapsed=await activate("Enter",false);
+        const restored=await activate("Space",true);
+        console.log("B04_HEADER_METRIC_TOGGLE "+JSON.stringify({width,before,collapsed,restored}));
+        await evaluate(cdp,`document.querySelector(${JSON.stringify(selector)}).blur()`);
+      }
       const documentGeometry=key==="B-04-day-visits" ? await measureB04Document(cdp,width,width===320) : undefined;
       const measure = anchor => evaluate(cdp,`(async()=>{
         window.scrollTo(0,0);
@@ -430,13 +466,18 @@ async function captureRealVisual(cdp, key) {
           animations:node.getAnimations().map(a=>({property:a.transitionProperty??null,playState:a.playState}))});
         const metric=dayLayout?.parentElement?.querySelector(":scope > .calendar-day-metrics");
         const metricStrip=metric?.querySelector('[data-component="MetricStrip"]');
-        const metricToggle=metricStrip?.querySelector("button");
+        const metricToggle=document.querySelector('[data-component="PageHeader"] .rhythm-metrics-toggle');
+        const metricNote=metric?.querySelector(".calendar-day-metric-note");
         const eventList=calendarCard?.querySelector(".owner-calendar-groups");
         const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),navTop,
           composition:{
             metrics:metric?box(metric):null,metricStrip:metricStrip?box(metricStrip):null,
             metricGrid:metricStrip?box(metricStrip.querySelector(".rhythm-metrics-grid")):null,
-            metricToggle:metricToggle?control(metricToggle):null,
+            metricToggle:metricToggle?{...control(metricToggle),expanded:metricToggle.getAttribute("aria-expanded"),
+              controls:metricToggle.getAttribute("aria-controls"),inHeader:!!metricToggle.closest('[data-component="PageHeader"]'),
+              targetMatches:document.getElementById(metricToggle.getAttribute("aria-controls"))===metricStrip?.querySelector(".rhythm-metrics-grid"),
+              duplicateCount:document.querySelectorAll(".rhythm-metrics-toggle").length}:null,
+            metricNote:metricNote?{bounds:box(metricNote),text:metricNote.textContent.trim()}:null,
             metricValues:[...metricStrip?.querySelectorAll(".rhythm-metric")??[]].map(n=>({value:n.querySelector("strong")?.textContent.trim(),label:n.querySelector("span")?.textContent.trim()})),
             eventList:eventList?box(eventList):null,
             events:[...eventList?.querySelectorAll(".day-visit-summary")??[]].map(row=>{
@@ -507,8 +548,14 @@ async function captureRealVisual(cdp, key) {
           Math.abs(composition.metrics.width-top.dayGeometry.layout.width)<=1,
           "B-04 metrics must precede and span the calendar split: "+JSON.stringify(composition));
         assert.ok(composition.metricToggle.enabled&&composition.metricToggle.tabIndex===0&&
-          composition.metricToggle.bounds.height>=44&&composition.metricToggle.name,
-          "B-04 metric disclosure must remain accessible");
+          composition.metricToggle.bounds.height>=44&&composition.metricToggle.bounds.width>=44&&
+          composition.metricToggle.bounds.left>=-1&&composition.metricToggle.bounds.right<=top.dayGeometry.usableWidth+1&&
+          composition.metricToggle.name==="Скрыть показатели"&&composition.metricToggle.expanded==="true"&&
+          composition.metricToggle.inHeader&&composition.metricToggle.targetMatches&&composition.metricToggle.duplicateCount===1,
+          "B-04 metric disclosure must remain accessible in PageHeader: "+JSON.stringify(composition.metricToggle));
+        assert.equal(composition.metricNote?.text,
+          "Только подтверждённые записи за период. Время услуг — в границах периода, без буфера. Мастера — только с записями, не все доступные.");
+        assert.ok(composition.metricNote.bounds.height>0&&composition.metricNote.bounds.right<=top.dayGeometry.usableWidth+1);
         assert.deepEqual(composition.metricValues.map(m=>m.label),["Подтверждённые записи","Забронировано","Мастера с записями"]);
         assert.equal(composition.metricValues[0].value,String(dayFixture.visits.length));
         assert.equal(composition.events.length,dayFixture.visits.length);

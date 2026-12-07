@@ -5,6 +5,7 @@
   import Segment from "../components/rhythm/Segment.svelte";
   import ScrollArea from "../components/rhythm/ScrollArea.svelte";
   import MetricStrip from "../components/rhythm/MetricStrip.svelte";
+  import MetricToggle from "../components/rhythm/MetricToggle.svelte";
   import { calendarDateOptions, calendarWeekHeading, calendarPeriodMetrics } from "../owner-calendar-presentation";
   import { onMount, tick } from "svelte";
   import { buildWeekDayView, type WeekDaySelection } from "../owner-calendar-week-selection";
@@ -46,6 +47,14 @@
   let requestNumber = 0;
   let mounted = false;
   let expired = false;
+  let dayMetricStrip: { toggle: () => void } | undefined;
+  let dayMetricsExpanded = true;
+  const dayMetricsGridId = "owner-calendar-day-metrics-grid";
+  $: dayMetricsReady = !monthMode && days === 1 && !!data && !error && !!branches.length && !monthData &&
+    !loading && !expired && data.days === days && data.locationId === branchId && data.localDate === date;
+  function reflectDayMetricsExpanded(expanded: boolean): void {
+    dayMetricsExpanded = expanded;
+  }
   let showTimeline = false;
   let calendarRoot: HTMLElement;
   let lockedBookingId = "";
@@ -296,6 +305,10 @@
 <PageHeader title="Календарь записей" organization={session.organizationName}>
   {#snippet secondaryActions()}
     <ActionButton onclick={() => void load()} disabled={loading || expired || !!lockedBookingId}>Обновить</ActionButton>
+    {#if dayMetricsReady}
+      <MetricToggle targetId={dayMetricsGridId} expanded={dayMetricsExpanded}
+        compact disabled={!dayMetricStrip} onclick={() => dayMetricStrip?.toggle()} />
+    {/if}
   {/snippet}
 </PageHeader>
 
@@ -318,9 +331,13 @@
 {/snippet}
 
 <section bind:this={calendarRoot} tabindex="-1" class="owner-calendar" class:card={monthMode || days !== 1} class:owner-calendar-is-day={!monthMode && days === 1} class:owner-calendar-is-week={!monthMode && days === 7} aria-label="Календарь записей владельца">
-  {#if !monthMode && days === 1 && data && !error && branches.length && !monthData && !loading && !expired && data.days === days && data.locationId === branchId && data.localDate === date}
+  {#if dayMetricsReady && data}
     <div class="calendar-day-metrics">
-      {@render calendarMetrics(data)}
+      <MetricStrip bind:this={dayMetricStrip} label="Показатели дня филиала"
+        storageKey={"kuki:owner:calendar:metrics:" + session.tenantId}
+        items={calendarPeriodMetrics(data)} externalToggle gridId={dayMetricsGridId}
+        onExpandedChange={reflectDayMetricsExpanded} />
+      <p class="calendar-day-metric-note">Только подтверждённые записи за период. Время услуг — в границах периода, без буфера. Мастера — только с записями, не все доступные.</p>
     </div>
   {/if}
   <div class="calendar-day-layout" class:day-with-rail={!!data && !error && !!branches.length && !monthData && !monthMode && days === 1 && data.days === days && data.locationId === branchId && data.localDate === date && !loading && !expired}>
@@ -607,11 +624,13 @@
     min-width: 0;
     margin-block-end: 12px;
   }
-  .calendar-day-metrics :global(.rhythm-metrics-toggle) {
-    min-height: 44px;
-  }
-  .calendar-day-metrics > .owner-form-note {
+  /* The clarification is supporting text, not a second padded panel. */
+  .calendar-day-metric-note {
     margin: 6px 0 0;
+    color: var(--rhythm-muted, var(--muted-foreground));
+    font-size: 11px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
   }
   /* RC9.4 eventRow -> compact VisitRow: one dense separated record with
      8px horizontal rhythm. Keep the actual detail trigger and all fields. */
