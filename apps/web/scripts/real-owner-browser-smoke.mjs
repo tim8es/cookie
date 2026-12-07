@@ -183,7 +183,8 @@ const visualDir = resolve("apps/web/artifacts/real-runtime-visual");
 const visualWidths = [[320,568],[375,812],[768,900],[1366,900],[1440,900]];
 const authVisualWidths = visualWidths.filter(([width]) => [320,375,1366].includes(width));
 // Exact synthetic visit facts from the pinned RC9.4 original, branch Central.
-const dayVisualWidths = [[375,812],[1366,900]];
+// Use equal-height mobile visual captures; the normal 320x568 smoke remains separate.
+const dayVisualWidths = [[320,812],[375,812],[1366,900]];
 const dayFixture = {date:"2026-11-23",branch:"Центр",timeZone:"Europe/Moscow",
   visits:[
     {time:"10:00",customer:"Клиент 01",staff:"Анна К.",service:"Женская стрижка",minutes:60,priceKopecks:280000},
@@ -320,7 +321,15 @@ async function captureRealVisual(cdp, key) {
           }
           return node.scrollWidth<=node.clientWidth+1 || getComputedStyle(node).display==="inline";
         };
+        const dayLayout=panel?.closest(".calendar-day-layout");
+        const calendarCard=dayLayout?.querySelector(":scope > .calendar-day-card");
+        const inspector=dayLayout?.querySelector(":scope > .calendar-inspector");
         const dayGeometry=panel ? {scrollX,scrollY,panel:box(panel),navTop,
+          layout:dayLayout ? box(dayLayout) : null,
+          calendarCard:calendarCard ? box(calendarCard) : null,
+          inspector:inspector ? box(inspector) : null,
+          independentInspector:Boolean(calendarCard && inspector && inspector.contains(panel) && !calendarCard.contains(panel)),
+          usableWidth:document.documentElement.clientWidth,
           panelScroll:panel.querySelector(".day-visits-scroll")?.scrollTop??0,
           rows:[...panel.querySelectorAll(".day-visits-list [data-component=VisitRow]")].map(row=>({
             time:row.querySelector(".rhythm-trailing")?.textContent.trim(),
@@ -341,7 +350,8 @@ async function captureRealVisual(cdp, key) {
           fontFamily:getComputedStyle(document.body).fontFamily,
           route:location.pathname};
       })()`);
-      const anchor=width===375?335:200;
+      // The independent desktop rail starts at the card top (~87px).
+      const anchor=width===320?365:width===375?335:80;
       let topOfPage;
       if(key==="B-04-day-visits"){
         const top=await measure(null);
@@ -365,6 +375,19 @@ async function captureRealVisual(cdp, key) {
         const g=metadata.dayGeometry;
         assert.ok(g&&g.panel.width>0&&g.panel.height>0&&g.panelScroll===0&&Math.abs(g.scrollX)<=1);
         assert.ok(Math.abs(g.panel.top-anchor)<=2,"B-04 runtime panel anchor not reached: "+JSON.stringify(g));
+        assert.ok(g.independentInspector&&g.layout&&g.inspector&&g.calendarCard,
+          "B-04 day inspector must be outside the calendar card: "+JSON.stringify(g));
+        assert.ok(Math.abs(g.panel.width-g.inspector.width)<=1&&g.panel.left>=-1&&g.panel.right<=g.usableWidth+1,
+          "B-04 inspector panel must fill its own rail without horizontal overflow: "+JSON.stringify(g));
+        if(width===1366){
+          assert.ok(Math.abs(g.panel.width-280)<=1&&g.inspector.left>=g.calendarCard.right,
+            "B-04 desktop rail must remain 280px beside the calendar: "+JSON.stringify(g));
+        }else{
+          assert.ok(Math.abs(g.panel.width-g.layout.width)<=1&&
+            Math.abs(g.panel.left-g.calendarCard.left)<=1&&Math.abs(g.panel.right-g.calendarCard.right)<=1&&
+            g.inspector.top>=g.calendarCard.bottom&&g.panel.width>=g.usableWidth-34,
+            "B-04 mobile inspector must use the full workspace below the card: "+JSON.stringify(g));
+        }
         assert.deepEqual(g.rows.map(({time,service,staff,status})=>({time:time?.slice(0,5),service,staff,status})),
           dayFixture.visits.map(({time,service,staff})=>({time,service,staff,status:"Подтверждена"})));
         assert.ok(g.rows.every(r=>r.visible&&r.bounds.width>0&&r.bounds.height>0&&r.bounds.top>=-1&&r.bounds.bottom<=height+1),
@@ -581,7 +604,7 @@ async function captureB04DayFixture(cdp,pool,owner){
       const id=path.startsWith(prefix)?path.slice(prefix.length):"";
       if(detailGets.has(id))detailGets.set(id,detailGets.get(id)+1);
     });
-    for(const [index,mode,width,height] of [[0,"Enter",1366,900],[1,"pointer",1366,900],[2,"Space",375,812]]){
+    for(const [index,mode,width,height] of [[0,"Enter",1366,900],[1,"pointer",1366,900],[2,"Space",375,812],[0,"pointer",320,568]]){
       await viewport(cdp,width,height);
       const target=".day-visits-list button[data-component=VisitRow]";
       const hit=await evaluate(cdp,`(async()=>{

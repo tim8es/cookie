@@ -25,7 +25,7 @@ const authComparability = {
   reason: "RC9.4 business login/register shows email and Telegram together; #548 compiled runtime captures provider-specific email-only and Telegram-only states. These are not equivalent states.",
 };
 const widths = [[320,568],[375,812],[768,900],[1366,900],[1440,900]];
-const dayWidths = [[375,812],[1366,900]];
+const dayWidths = [[320,812],[375,812],[1366,900]];
 const dayFixture = {date:"2026-11-23",branch:"Центр",timeZone:"Europe/Moscow",
   visits:[
     {time:"10:00",customer:"Клиент 01",staff:"Анна К.",service:"Женская стрижка",minutes:60,priceKopecks:280000},
@@ -173,7 +173,7 @@ async function main() {
         // The original mobile page ends before an 80px anchor is reachable.
         // Preserve its genuine top viewport, then align both implementations
         // at attainable panel-top coordinates measured in the previous CI.
-        const anchor = width===375 ? 335 : 200;
+        const anchor = width===320 ? 365 : width===375 ? 335 : 80;
         let topOfPage;
         if(scene.dayVisits){
           const top=await measure(null);
